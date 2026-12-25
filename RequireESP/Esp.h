@@ -730,7 +730,7 @@ void DrawEsp() {
 - (UITouchPhase)phase { return self.afPhase; }
 - (NSTimeInterval)timestamp { return self.afTimestamp; }
 - (CGPoint)locationInWindow:(UIView *)view { return self.afLocation; }
-- (CGPoint)locationInView:(UIView *)view { return [view convertPoint:self.afLocation fromWindow:self.afWindow]; }
+- (CGPoint)locationInView:(UIView *)view { return [view convertPoint:self.afLocation fromView:nil]; }
 - (UIWindow *)window { return self.afWindow; }
 - (UIView *)view { return self.afView; }
 - (NSUInteger)tapCount { return 1; }
