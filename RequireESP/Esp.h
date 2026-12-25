@@ -557,8 +557,19 @@ void DrawEsp() {
         ImVec2 boxTopCenter((topLeft.x + bottomRight.x) / 2.0f, topLeft.y);
         ImColor lineColor = (targetEnemy && targetEnemy == player && IsVisible(player)) ? ImColor(0, 255, 0) : ImColor(255, 255, 255);
 
-        if (ESPLine) drawList->AddLine(screenTopCenter, boxTopCenter, lineColor, 0.9f);
-        if (ESPBox) drawList->AddRect(topLeft, bottomRight, lineColor, 0.0f, 0, 0.7f);
+        if (ESPLine) drawList->AddLine(screenTopCenter, boxTopCenter, lineColor, 1.5f);
+        if (ESPBox) {
+            float cornerLen = ImMin(14.0f, ImMin(boxWidth, bottomRight.y - topLeft.y) * 0.28f);
+            float boxThickness = 1.4f;
+            drawList->AddLine(topLeft, ImVec2(topLeft.x + cornerLen, topLeft.y), lineColor, boxThickness);
+            drawList->AddLine(topLeft, ImVec2(topLeft.x, topLeft.y + cornerLen), lineColor, boxThickness);
+            drawList->AddLine(ImVec2(bottomRight.x - cornerLen, topLeft.y), ImVec2(bottomRight.x, topLeft.y), lineColor, boxThickness);
+            drawList->AddLine(ImVec2(bottomRight.x, topLeft.y), ImVec2(bottomRight.x, topLeft.y + cornerLen), lineColor, boxThickness);
+            drawList->AddLine(ImVec2(bottomRight.x - cornerLen, bottomRight.y), bottomRight, lineColor, boxThickness);
+            drawList->AddLine(ImVec2(bottomRight.x, bottomRight.y - cornerLen), bottomRight, lineColor, boxThickness);
+            drawList->AddLine(ImVec2(topLeft.x, bottomRight.y - cornerLen), ImVec2(topLeft.x, bottomRight.y), lineColor, boxThickness);
+            drawList->AddLine(ImVec2(topLeft.x, bottomRight.y), ImVec2(topLeft.x + cornerLen, bottomRight.y), lineColor, boxThickness);
+        }
 
         if (get_isLiving(player)) {
             int health = get_HP(player);
@@ -583,8 +594,10 @@ void DrawEsp() {
             if (get_IsDieing(player)) {
                 healthColor = ImColor(255, 0, 0);
             } else {
-                healthColor = (health >= 140) ? ImColor(0, 255, 0) :
-                              (health >= 80) ? ImColor(255, 255, 0) : ImColor(255, 0, 0);
+                float hpFrac = (maxhp > 0) ? (float)health / (float)maxhp : 0.0f;
+                if (hpFrac < 0.0f) hpFrac = 0.0f;
+                if (hpFrac > 1.0f) hpFrac = 1.0f;
+                healthColor = ImColor((int)((1.0f - hpFrac) * 255.0f), (int)(hpFrac * 255.0f), 0, 255);
             }
 
             if (ESPHealth) {
@@ -684,17 +697,17 @@ void DrawEsp() {
                 ImVec2 screenLeftToe = world2screen_i(leftToe);
                 ImVec2 screenRightToe = world2screen_i(rightToe);
 
-                drawList->AddLine(screenNeck, screenHip, skeletonColor, 1.0f);
-                drawList->AddLine(screenNeck, screenLeftShoulder, skeletonColor, 1.0f);
-                drawList->AddLine(screenNeck, screenRightShoulder, skeletonColor, 1.0f);
-                drawList->AddLine(screenLeftShoulder, screenLeftForeArm, skeletonColor, 1.0f);
-                drawList->AddLine(screenRightShoulder, screenRightForeArm, skeletonColor, 1.0f);
-                drawList->AddLine(screenLeftForeArm, screenLeftHand, skeletonColor, 1.0f);
-                drawList->AddLine(screenRightForeArm, screenRightHand, skeletonColor, 1.0f);
-                drawList->AddLine(screenHip, screenLeftAnkle, skeletonColor, 1.0f);
-                drawList->AddLine(screenHip, screenRightAnkle, skeletonColor, 1.0f);
-                drawList->AddLine(screenLeftAnkle, screenLeftToe, skeletonColor, 1.0f);
-                drawList->AddLine(screenRightAnkle, screenRightToe, skeletonColor, 1.0f);
+                drawList->AddLine(screenNeck, screenHip, skeletonColor, 1.8f);
+                drawList->AddLine(screenNeck, screenLeftShoulder, skeletonColor, 1.8f);
+                drawList->AddLine(screenNeck, screenRightShoulder, skeletonColor, 1.8f);
+                drawList->AddLine(screenLeftShoulder, screenLeftForeArm, skeletonColor, 1.8f);
+                drawList->AddLine(screenRightShoulder, screenRightForeArm, skeletonColor, 1.8f);
+                drawList->AddLine(screenLeftForeArm, screenLeftHand, skeletonColor, 1.8f);
+                drawList->AddLine(screenRightForeArm, screenRightHand, skeletonColor, 1.8f);
+                drawList->AddLine(screenHip, screenLeftAnkle, skeletonColor, 1.8f);
+                drawList->AddLine(screenHip, screenRightAnkle, skeletonColor, 1.8f);
+                drawList->AddLine(screenLeftAnkle, screenLeftToe, skeletonColor, 1.8f);
+                drawList->AddLine(screenRightAnkle, screenRightToe, skeletonColor, 1.8f);
             }
         }
     }

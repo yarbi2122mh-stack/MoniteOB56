@@ -183,7 +183,16 @@ CGFloat y = (screenHeight - 261) / 2.0;
 
         CGFloat r, g, b, a;
         [panelAccentColor getRed:&r green:&g blue:&b alpha:&a];
-        drawList->AddCircle(screenCenter, AimbotFOV, ImColor((float)r, (float)g, (float)b, (float)a), 256, 0.5f);
+        ImColor fovColor((float)r, (float)g, (float)b, (float)a);
+        float fovOffset = ImGui::GetTime() * 0.6f;
+        const float fovStep = 6.2831853f / 48.0f;
+        for (int seg = 0; seg < 48; ++seg) {
+            float a0 = fovOffset + (float)seg * fovStep;
+            float a1 = a0 + fovStep * 0.72f;
+            drawList->AddLine(ImVec2(screenCenter.x + cosf(a0) * (float)AimbotFOV, screenCenter.y + sinf(a0) * (float)AimbotFOV),
+                              ImVec2(screenCenter.x + cosf(a1) * (float)AimbotFOV, screenCenter.y + sinf(a1) * (float)AimbotFOV),
+                              fovColor, 2.0f);
+        }
     }
 
         ImGui::Render();
