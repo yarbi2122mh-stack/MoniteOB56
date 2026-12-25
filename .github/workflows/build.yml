@@ -31,7 +31,7 @@ jobs:
           brew install ldid dpkg || true
           command -v ldid >/dev/null 2>&1 || (git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && cd /tmp/ldid && make && sudo make install)
 
-      - name: Build (Make.sh: make clean; make)
+      - name: Build package (make clean; make)
         run: |
           set -euo pipefail
           rm -rf .theos
