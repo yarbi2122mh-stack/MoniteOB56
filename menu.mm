@@ -934,7 +934,7 @@ NSArray *descs = @[
     UILabel *title = [[UILabel alloc] init];
     title.font = fontSemiBold;
     title.textColor = self.panelAccentColor;
-    title.text = titles[currentTab];
+    title.text = [NSString stringWithFormat:@"%s", PanelTitle()];
     [title sizeToFit];
     CGFloat titleX = CGRectGetMaxX(iconView.frame) + 6;
     title.frame = CGRectMake(titleX, 0, title.frame.size.width, headerHeight);
@@ -957,7 +957,7 @@ NSArray *descs = @[
     desc.font = fontRegular;
     desc.textColor = [UIColor colorWithWhite:0.7 alpha:1.0];
     desc.textAlignment = NSTextAlignmentLeft;
-    desc.text = [NSString stringWithFormat:@"%s · %@",PanelTitle(),descs[currentTab]];
+    desc.text = [NSString stringWithFormat:@"%@ · %@",titles[currentTab],descs[currentTab]];
 
     CGFloat leftPadding = descX - descContainerX;
     [descContainer addSubview:desc];
