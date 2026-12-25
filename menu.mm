@@ -2105,8 +2105,6 @@ for (int i = 0; i < colorNamesLocalized.count; i++) {
     label.font=fontRegular ?: [UIFont systemFontOfSize:14];
     label.textColor=self.panelAccentColor; label.numberOfLines=0;
     [parent addSubview:label];
-    CGFloat y=startY+110;
-    [self addActionButtonTo:parent atY:&y withIcon:iconAccount iconTint:self.panelAccentColor text:@"Telegram Channel" actionBlock:^{PanelOpenChannel();}];
 }
 
 - (void)buildVersionViewInto:(UIView *)parent startY:(CGFloat)startY {
