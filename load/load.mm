@@ -65,7 +65,7 @@ static void StartOfflineOverlay() {
     extraInfoInstance=[_gVa1KpYoL9xT new];
     [extraInfoInstance KhanhTrinh];
     __sub_SetupOverlay();
-    if (__ctx) { __sub_VjQZKjgZ(); PanelOpenChannel(); }
+    if (__ctx) { __sub_VjQZKjgZ(); }
 }
 __attribute__((constructor)) static void StartOfflinePanel() {
     dispatch_async(dispatch_get_main_queue(), ^{
