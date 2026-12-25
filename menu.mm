@@ -608,7 +608,7 @@ NSArray<UIColor *> *colorValues = @[
         hexBorderGradient.mask = hexBorderMask;
         [menuContainer.layer addSublayer:hexBorderGradient];
 
-        CABasicAnimation *hexCycle = [CABasicAnimation animationWithKeyPath:@"colors"];
+        CAKeyframeAnimation *hexCycle = [CAKeyframeAnimation animationWithKeyPath:@"colors"];
         hexCycle.values = @[
             @[(id)hexPurple.CGColor, (id)hexCyan.CGColor, (id)hexPink.CGColor],
             @[(id)hexCyan.CGColor, (id)hexPink.CGColor, (id)hexPurple.CGColor],
