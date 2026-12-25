@@ -1,0 +1,55 @@
+name: Build Monite OB56
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Theos
+        run: |
+          export THEOS=$HOME/theos
+          [ -d "$THEOS" ] || git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Install iOS SDK
+        run: |
+          cd "$THEOS"
+          rm -rf sdks
+          git clone --depth 1 https://github.com/theos/sdks.git sdks
+          ls sdks | grep iPhoneOS | tail -1
+
+      - name: Install ldid and dpkg
+        run: |
+          brew install ldid dpkg || true
+          command -v ldid >/dev/null 2>&1 || (git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && cd /tmp/ldid && make && sudo make install)
+
+      - name: Build (Make.sh: make clean; make)
+        run: |
+          set -euo pipefail
+          rm -rf .theos
+          make clean || true
+          make THEOS="$HOME/theos"
+          find .theos -name '*.dylib' -exec ls -lh {} \; -exec file {} \;
+
+      - name: Extract dylib
+        run: |
+          set -euo pipefail
+          mkdir -p dylib_out
+          find .theos -name '*.dylib' -exec cp -v {} dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib \;
+          ls -lh dylib_out
+          file dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib
+
+      - name: Upload dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoniteOB56-dylib
+          path: dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib
+          if-no-files-found: error
