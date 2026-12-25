@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dylib_out
-          find .theos -name '*.dylib' -exec cp -v {} dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib \;
+          cp -v .theos/obj/FFPanel5656.dylib dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib
           ls -lh dylib_out
           file dylib_out/FF_Panel_5656_Monite_OB56_NO_API.dylib
 
