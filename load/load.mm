@@ -13,6 +13,7 @@ static const void *kAllowTouchKey=&kAllowTouchKey;
 static Class customViewClass,handlerClass;
 static id __g_handler;
 static UIWindow *__g_window;
+static UIView *__islandView = nil;
 UIView *renderView=nil;
 __struct_MenuContext *__ctx=nullptr;
 std::string g_savedKey;
@@ -110,6 +111,25 @@ static void __sub_SetupOverlay(void) {
 
     __fn_hideCaptureForView(__ctx->__view_container, StreamerMode);
     __sub_TouchGestureInit(__g_window);
+
+    __islandView = [[UIView alloc] initWithFrame:CGRectMake((__g_window.bounds.size.width - 168) / 2, 8, 168, 36)];
+    __islandView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    __islandView.layer.cornerRadius = 18;
+    __islandView.layer.borderWidth = 1;
+    __islandView.layer.borderColor = [UIColor colorWithRed:0.8 green:0.5 blue:1.0 alpha:0.9].CGColor;
+    UILabel *islandLabel = [[UILabel alloc] initWithFrame:__islandView.bounds];
+    islandLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    islandLabel.text = [NSString stringWithFormat:@"● %s", PanelTitle()];
+    islandLabel.textColor = UIColor.whiteColor;
+    islandLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    islandLabel.textAlignment = NSTextAlignmentCenter;
+    islandLabel.userInteractionEnabled = NO;
+    [__islandView addSubview:islandLabel];
+    UITapGestureRecognizer *islandTap = [[UITapGestureRecognizer alloc] initWithTarget:__g_handler action:@selector(__func_s8eM9oyg:)];
+    islandTap.numberOfTapsRequired = 1;
+    [__islandView addGestureRecognizer:islandTap];
+    [__g_window addSubview:__islandView];
+    __fn_hideCaptureForView(__islandView, StreamerMode);
 }
 
 __attribute__((visibility("hidden")))
@@ -150,6 +170,7 @@ if ([defaults objectForKey:ENCRYPT_NS("StreamerMode")] != nil) {
             [__g_window bringSubviewToFront:renderView];
         }
         [__g_window bringSubviewToFront:__ctx->__view_container];
+        if (__islandView) [__g_window bringSubviewToFront:__islandView];
 
  
         objc_setAssociatedObject(__ctx->__view_container, kAllowTouchKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -202,5 +223,8 @@ void oxr_fj28dj_4ud93(void) {
     }
 if (renderView) {
     __fn_hideCaptureForView(renderView, StreamerMode);
+}
+if (__islandView) {
+    __fn_hideCaptureForView(__islandView, StreamerMode);
 }
 }

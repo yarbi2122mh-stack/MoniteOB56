@@ -564,27 +564,61 @@ NSArray<UIColor *> *colorValues = @[
 
     menuContainer = [[UIView alloc] initWithFrame:menuFrame];
     menuContainer.alpha = menuAlpha;
-    menuContainer.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+    menuContainer.backgroundColor = [UIColor colorWithWhite:0 alpha:0.28];
     [self.view addSubview:menuContainer];
+    UIVisualEffectView *hexBlurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+    hexBlurView.frame = menuContainer.bounds;
+    hexBlurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [menuContainer addSubview:hexBlurView];
 
-    // Estilo cortado igual alerta
+    // Hexa Glass shape: large symmetrical chamfers + animated gradient border
     dispatch_async(dispatch_get_main_queue(), ^{
-        CGFloat cut = 16;
+        CGFloat cut = 34;
         CGFloat w = menuContainer.bounds.size.width;
         CGFloat h = menuContainer.bounds.size.height;
 
         UIBezierPath *path = [UIBezierPath bezierPath];
         [path moveToPoint:CGPointMake(cut, 0)];
-        [path addLineToPoint:CGPointMake(w, 0)];
+        [path addLineToPoint:CGPointMake(w - cut, 0)];
+        [path addLineToPoint:CGPointMake(w, cut)];
         [path addLineToPoint:CGPointMake(w, h - cut)];
         [path addLineToPoint:CGPointMake(w - cut, h)];
-        [path addLineToPoint:CGPointMake(0, h)];
+        [path addLineToPoint:CGPointMake(cut, h)];
+        [path addLineToPoint:CGPointMake(0, h - cut)];
         [path addLineToPoint:CGPointMake(0, cut)];
         [path closePath];
 
         CAShapeLayer *mask = [CAShapeLayer layer];
         mask.path = path.CGPath;
         menuContainer.layer.mask = mask;
+
+        UIColor *hexPurple = [UIColor colorWithRed:0.8 green:0.5 blue:1.0 alpha:1.0];
+        UIColor *hexCyan = [UIColor colorWithRed:0.3 green:1.0 blue:1.0 alpha:1.0];
+        UIColor *hexPink = [UIColor colorWithRed:1.0 green:0.4 blue:0.7 alpha:1.0];
+        CAGradientLayer *hexBorderGradient = [CAGradientLayer layer];
+        hexBorderGradient.frame = menuContainer.bounds;
+        hexBorderGradient.colors = @[(id)hexPurple.CGColor, (id)hexCyan.CGColor, (id)hexPink.CGColor];
+        hexBorderGradient.startPoint = CGPointMake(0, 0);
+        hexBorderGradient.endPoint = CGPointMake(1, 1);
+        CAShapeLayer *hexBorderMask = [CAShapeLayer layer];
+        hexBorderMask.path = path.CGPath;
+        hexBorderMask.fillColor = [UIColor clearColor].CGColor;
+        hexBorderMask.strokeColor = [UIColor blackColor].CGColor;
+        hexBorderMask.lineWidth = 4;
+        hexBorderGradient.mask = hexBorderMask;
+        [menuContainer.layer addSublayer:hexBorderGradient];
+
+        CABasicAnimation *hexCycle = [CABasicAnimation animationWithKeyPath:@"colors"];
+        hexCycle.values = @[
+            @[(id)hexPurple.CGColor, (id)hexCyan.CGColor, (id)hexPink.CGColor],
+            @[(id)hexCyan.CGColor, (id)hexPink.CGColor, (id)hexPurple.CGColor],
+            @[(id)hexPink.CGColor, (id)hexPurple.CGColor, (id)hexCyan.CGColor]
+        ];
+        hexCycle.duration = 6;
+        hexCycle.autoreverses = YES;
+        hexCycle.repeatCount = 1000000;
+        hexCycle.removedOnCompletion = NO;
+        [hexBorderGradient addAnimation:hexCycle forKey:@"hexBorderCycle"];
     });
 
     self.sidebarScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 113, menuHeight)];
@@ -605,6 +639,18 @@ NSArray<UIColor *> *colorValues = @[
 
     [self buildSidebar];
     [self updateContentView];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (menuContainer) {
+        menuContainer.transform = CGAffineTransformMakeScale(0.82, 0.82);
+        menuContainer.alpha = 0;
+        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.6 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            menuContainer.transform = CGAffineTransformIdentity;
+            menuContainer.alpha = menuAlpha;
+        } completion:nil];
+    }
 }
 
 - (void)buildSidebar {
