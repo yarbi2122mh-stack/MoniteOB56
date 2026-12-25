@@ -307,6 +307,11 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
         @(oxorany("StreamerMode")): @(StreamerMode),
         @(oxorany("Aimbot")): @(Aimbot),
         @(oxorany("SilentAim")): @(SilentAim),
+        @(oxorany("AutoFire")): @(AutoFire),
+        @(oxorany("AutoFireDelay")): @(AutoFireDelay),
+        @(oxorany("AutoFirePosX")): @(AutoFirePosX),
+        @(oxorany("AutoFirePosY")): @(AutoFirePosY),
+        @(oxorany("AutoFireRadius")): @(AutoFireRadius),
         @(oxorany("IgnoreBots")): @(IgnoreBots),
         @(oxorany("IgnoreKnocked")): @(IgnoreKnocked),
         @(oxorany("OnlyVisibleEnemies")): @(OnlyVisibleEnemies),
@@ -380,6 +385,11 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     StreamerMode = [dict[@(oxorany("StreamerMode"))] boolValue];
     Aimbot = [dict[@(oxorany("Aimbot"))] boolValue];
     SilentAim = [dict[@(oxorany("SilentAim"))] boolValue];
+    AutoFire = [dict[@(oxorany("AutoFire"))] boolValue];
+    AutoFireDelay = [dict[@(oxorany("AutoFireDelay"))] floatValue];
+    AutoFirePosX = [dict[@(oxorany("AutoFirePosX"))] floatValue];
+    AutoFirePosY = [dict[@(oxorany("AutoFirePosY"))] floatValue];
+    AutoFireRadius = [dict[@(oxorany("AutoFireRadius"))] floatValue];
     IgnoreBots = [dict[@(oxorany("IgnoreBots"))] boolValue];
     IgnoreKnocked = [dict[@(oxorany("IgnoreKnocked"))] boolValue];
     OnlyVisibleEnemies = [dict[@(oxorany("OnlyVisibleEnemies"))] boolValue];
@@ -438,6 +448,11 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
 
     Aimbot = false;
     SilentAim = false;
+    AutoFire = false;
+    AutoFireDelay = 80.0f;
+    AutoFirePosX = 82.0f;
+    AutoFirePosY = 62.0f;
+    AutoFireRadius = 60.0f;
     IgnoreBots = false;
     IgnoreKnocked = false;
     OnlyVisibleEnemies = false;
@@ -1731,6 +1746,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
         BOOL *ref;
     } checkboxSettings[] = {
         { ENCRYPT_NS("Aimbot"), &Aimbot },
+        { ENCRYPT_NS("Auto Fire"), &AutoFire },
         { ENCRYPT_NS("Show FOV Circle"), &Fov },
         { ENCRYPT_NS("Ignore Bots"), &IgnoreBots },
         { ENCRYPT_NS("Ignore Knocked"), &IgnoreKnocked },
@@ -1805,7 +1821,11 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
     } sliders[] = {
         { ENCRYPT_NS("FOV"), &AimbotFOV, 1.0f, 360.0f },
         // { ENCRYPT_NS("Max Distance"), &AimDis, 1.0f, 500.0f },
-        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f }
+        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f },
+        { ENCRYPT_NS("Auto Fire Delay"), &AutoFireDelay, 0.0f, 300.0f },
+        { ENCRYPT_NS("Fire Button X"), &AutoFirePosX, 50.0f, 95.0f },
+        { ENCRYPT_NS("Fire Button Y"), &AutoFirePosY, 40.0f, 85.0f },
+        { ENCRYPT_NS("Auto Fire Radius"), &AutoFireRadius, 10.0f, 200.0f }
     };
 
     for (int i = 0; i < sizeof(sliders) / sizeof(sliders[0]); i++) {

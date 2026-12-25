@@ -56,6 +56,11 @@ extern bool ESPSkeleton;
 extern bool enableESP;
 
 extern bool SilentAim;
+extern bool AutoFire;
+extern float AutoFireDelay;
+extern float AutoFirePosX;
+extern float AutoFirePosY;
+extern float AutoFireRadius;
 
 extern bool forceHighFPS;
 extern bool resetguest;
