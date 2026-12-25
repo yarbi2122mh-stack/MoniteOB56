@@ -571,22 +571,9 @@ NSArray<UIColor *> *colorValues = @[
     hexBlurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [menuContainer addSubview:hexBlurView];
 
-    // Hexa Glass shape: large symmetrical chamfers + animated gradient border
+    // Rounded shape + animated gradient border
     dispatch_async(dispatch_get_main_queue(), ^{
-        CGFloat cut = 34;
-        CGFloat w = menuContainer.bounds.size.width;
-        CGFloat h = menuContainer.bounds.size.height;
-
-        UIBezierPath *path = [UIBezierPath bezierPath];
-        [path moveToPoint:CGPointMake(cut, 0)];
-        [path addLineToPoint:CGPointMake(w - cut, 0)];
-        [path addLineToPoint:CGPointMake(w, cut)];
-        [path addLineToPoint:CGPointMake(w, h - cut)];
-        [path addLineToPoint:CGPointMake(w - cut, h)];
-        [path addLineToPoint:CGPointMake(cut, h)];
-        [path addLineToPoint:CGPointMake(0, h - cut)];
-        [path addLineToPoint:CGPointMake(0, cut)];
-        [path closePath];
+        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:menuContainer.bounds cornerRadius:28];
 
         CAShapeLayer *mask = [CAShapeLayer layer];
         mask.path = path.CGPath;
