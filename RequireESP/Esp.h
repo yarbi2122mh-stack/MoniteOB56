@@ -93,7 +93,6 @@ bool IgnoreBots = false;   // Pode ser ligado/desligado pelo menu
 int AimMode = 1;           // 0 = Mais próximo do jogador | 1 = Mais próximo do centro da mira
 bool IgnoreKnocked = false; // Ignora inimigos derrubados (knocked)
 bool OnlyVisibleEnemies = false;
-bool LockVisibleOnly = true;
 int AimTarget = 0;
 bool ESPSkeleton = false;
 bool LimitToFOV = false;
@@ -745,7 +744,7 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        if ((OnlyVisibleEnemies || LockVisibleOnly) && !IsVisible(targetEnemy)) {
+        if (OnlyVisibleEnemies && !IsVisible(targetEnemy)) {
             targetEnemy = nullptr;
         } else {
             Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
@@ -768,7 +767,7 @@ void AimbotRun() {
 
     for (void* enemy : currentPlayers) {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
-        if ((OnlyVisibleEnemies || LockVisibleOnly) && !IsVisible(enemy)) continue;
+        if (OnlyVisibleEnemies && !IsVisible(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
         Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
