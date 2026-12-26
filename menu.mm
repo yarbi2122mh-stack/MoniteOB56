@@ -315,6 +315,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
         @(oxorany("IgnoreBots")): @(IgnoreBots),
         @(oxorany("IgnoreKnocked")): @(IgnoreKnocked),
         @(oxorany("OnlyVisibleEnemies")): @(OnlyVisibleEnemies),
+        @(oxorany("LockVisibleOnly")): @(LockVisibleOnly),
         @(oxorany("norecoil")): @(norecoil),
         @(oxorany("forceHighFPS")): @(forceHighFPS),
         @(oxorany("resetguest")): @(resetguest),
@@ -400,6 +401,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     IgnoreBots = [dict[@(oxorany("IgnoreBots"))] boolValue];
     IgnoreKnocked = [dict[@(oxorany("IgnoreKnocked"))] boolValue];
     OnlyVisibleEnemies = [dict[@(oxorany("OnlyVisibleEnemies"))] boolValue];
+    if (dict[@(oxorany("LockVisibleOnly"))]) LockVisibleOnly = [dict[@(oxorany("LockVisibleOnly"))] boolValue];
     norecoil = [dict[@(oxorany("norecoil"))] boolValue];
     forceHighFPS = [dict[@(oxorany("forceHighFPS"))] boolValue];
     resetguest = [dict[@(oxorany("resetguest"))] boolValue];
@@ -463,6 +465,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     IgnoreBots = false;
     IgnoreKnocked = false;
     OnlyVisibleEnemies = false;
+    LockVisibleOnly = true;
 
     norecoil = false;
     forceHighFPS = false;
@@ -1758,7 +1761,8 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
         { ENCRYPT_NS("Show FOV Circle"), &Fov },
         { ENCRYPT_NS("Ignore Bots"), &IgnoreBots },
         { ENCRYPT_NS("Ignore Knocked"), &IgnoreKnocked },
-        { ENCRYPT_NS("Only Visible"), &OnlyVisibleEnemies }
+        { ENCRYPT_NS("Only Visible"), &OnlyVisibleEnemies },
+        { ENCRYPT_NS("Skip Behind Walls"), &LockVisibleOnly }
     };
 
     for (int i = 0; i < sizeof(checkboxSettings) / sizeof(checkboxSettings[0]); i++) {
