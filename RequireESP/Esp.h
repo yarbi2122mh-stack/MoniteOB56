@@ -99,6 +99,10 @@ bool SilentAim = false;
 bool LimitToFOV = false;
 bool enableESP = false;
 float AimSpeed = 1.0f; // Valor entre 0.0f e 1.0f — 1.0 mira instantaneamente, 0.1 é bem lento
+float AimOffX = -0.25f; // Aim compensation (meters): positive = aim RIGHT of the bone.
+                        // Shots land right+low of the aim point (bullet spawn offset),
+                        // so the default aims left to cancel it. Tune in menu.
+float AimOffY = 0.35f;  // Aim compensation (meters): positive = aim ABOVE the bone.
 bool AutoFire = false;
 float AutoFireDelay = 80.0f;
 float AutoFirePosX = 82.0f;
@@ -1008,7 +1012,20 @@ void AimbotRun() {
             else
                 gunOrigin = localFeet + Vector3(0, 1.4f, 0);
         }
-        Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, gunOrigin);
+        // Empirical compensation: the bullet spawn point differs from our assumed
+        // origin, so impacts land a fixed distance right/below of the aim point.
+        // Shift the aim point by -error (camera-space right/up) so the bullet
+        // lands exactly on the bone. Tunable live via the Aim Off X/Y sliders.
+        Vector3 aimPoint = targetPos;
+        if (AimOffX != 0.0f || AimOffY != 0.0f) {
+            Vector3 cdir = targetPos - gunOrigin;
+            if (Vector3::Magnitude(cdir) > 0.01f) {
+                Vector3 cright = Vector3::Normalized(Vector3::Cross(Vector3::Up(), cdir));
+                Vector3 cup = Vector3::Normalized(Vector3::Cross(cdir, cright));
+                aimPoint = targetPos + cright * AimOffX + cup * AimOffY;
+            }
+        }
+        Quaternion aimRot = GetRotationToLocation(aimPoint, 0.0f, gunOrigin);
         Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation,LocalPlayer);
         Quaternion finalRot = Quaternion::Lerp(currentRot, aimRot, AimSpeed);
 

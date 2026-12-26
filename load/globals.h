@@ -77,6 +77,8 @@ extern bool LockVisibleOnly;
 extern bool norecoil;
 extern bool LimitToFOV;
 extern float AimSpeed;
+extern float AimOffX;
+extern float AimOffY;
 
 extern UIView *renderView;
 
