@@ -937,9 +937,9 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
+        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(targetEnemy) + Vector3(0, 0.06f, 0)) :
                             (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
-                                              GetHipPosition(targetEnemy);
+                                              (GetHeadPosition(targetEnemy) - Vector3(0, 0.35f, 0)); // Chest (not hip)
         if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos)) {
             targetEnemy = nullptr;
         } else {
@@ -962,9 +962,9 @@ void AimbotRun() {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
-        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
+        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(enemy) + Vector3(0, 0.06f, 0)) :
                              (AimTarget == 1) ? (GetHeadPosition(enemy) - Vector3(0, 0.15f, 0)) :
-                                                GetHipPosition(enemy);
+                                                (GetHeadPosition(enemy) - Vector3(0, 0.35f, 0));
 
         bool onScreen = false;
         ImVec2 screenPos = world2screen_c(targetPos, onScreen);
@@ -987,11 +987,16 @@ void AimbotRun() {
 
     if (closestEnemy) {
         targetEnemy = closestEnemy;
-        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(closestEnemy) :
+        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(closestEnemy) + Vector3(0, 0.06f, 0)) :
                              (AimTarget == 1) ? (GetHeadPosition(closestEnemy) - Vector3(0, 0.15f, 0)) :
-                                                GetHipPosition(closestEnemy);
+                                                (GetHeadPosition(closestEnemy) - Vector3(0, 0.35f, 0));
 
-        Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, CameraMain(LocalPlayer));
+        // Aim from the gun line (just below own head), NOT from the camera pivot:
+        // the camera sits high/behind the player, which pitched shots down into the belly.
+        Vector3 gunOrigin = GetHeadPosition(LocalPlayer) - Vector3(0, 0.18f, 0);
+        if (gunOrigin == Vector3::Zero() || !std::isfinite(gunOrigin.x) || !std::isfinite(gunOrigin.y) || !std::isfinite(gunOrigin.z))
+            gunOrigin = GetPlayerLocation(LocalPlayer) + Vector3(0, 1.4f, 0);
+        Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, gunOrigin);
         Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation,LocalPlayer);
         Quaternion finalRot = Quaternion::Lerp(currentRot, aimRot, AimSpeed);
 
