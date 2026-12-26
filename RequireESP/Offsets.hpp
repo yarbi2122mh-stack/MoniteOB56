@@ -14,6 +14,7 @@ struct Offsets {
     static constexpr uintptr_t get_maxHP = 0x5AF5B4C;
     static constexpr uintptr_t get_IsDieing = 0x5B03378;
     static constexpr uintptr_t get_IsVisible = 0x5B21214;
+    static constexpr uintptr_t PhysicsRaycast = 0x8E12478; // UnityEngine.Physics.Raycast(Vector3,Vector3,float,int)
     static constexpr uintptr_t GetLocalPlayer = 0x5DB83E4;
     static constexpr uintptr_t CurrentMatch = 0x5DB7F50;
     static constexpr uintptr_t GetRotation = 0x8DAA22C;
