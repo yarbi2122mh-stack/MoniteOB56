@@ -780,6 +780,7 @@ void AimbotRun() {
     Vector2 vecScreenCenter(screenCenter.x, screenCenter.y);
     static Quaternion afSavedRot;
     static bool afSavedValid = false;
+    static int afHoldFrames = 0;
 
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
@@ -866,8 +867,10 @@ void AimbotRun() {
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
-        if (Aimbot && SilentAim) {
-            bool silentActive = firing && (AimWhen != 2 || scoped);
+        if (SilentAim) {
+            if (firing) afHoldFrames = 3;
+            else if (afHoldFrames > 0) afHoldFrames--;
+            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                 set_aim(LocalPlayer, finalRot);

@@ -170,7 +170,7 @@ CGFloat y = (screenHeight - 261) / 2.0;
         DrawEsp();
     }
 
-    if (Aimbot || AutoFire) {
+    if (Aimbot || AutoFire || SilentAim) {
         AimbotRun();
     }
 
