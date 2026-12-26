@@ -429,23 +429,150 @@ bool IsVisible(void* player) {
 }
 
 static float g_dbgHitDist = -1.0f;
+static int g_dbgHitKind = 0; // 0=none 1=wall 2=enemy 3=clear after self-skip 4=trigger-skip
+static int g_dbgHitLayer = -1;
 
-bool IsBlockedByWall(void* localPlayer, Vector3 targetPos) {
-    Vector3 origin = GetHeadPosition(localPlayer);
-    float dist = Vector3::Distance(origin, targetPos);
+static bool TransformIsSelfOrChild(void* tf, void* rootTf) {
+    if (!tf || !rootTf) return false;
+    if (tf == rootTf) return true;
+    return OB56::call<bool>(Offsets::TransformIsChildOf, tf, rootTf);
+}
+
+struct WallCheckState {
+    int blockedStreak = 0;
+    CFTimeInterval lastTime = -1.0;
+    bool lastResult = false;
+};
+static std::unordered_map<void*, WallCheckState> g_wallCheckStates;
+
+static void PruneWallCheckStates(const std::vector<void*>& alive) {
+    for (auto it = g_wallCheckStates.begin(); it != g_wallCheckStates.end();) {
+        if (std::find(alive.begin(), alive.end(), it->first) == alive.end()) it = g_wallCheckStates.erase(it);
+        else ++it;
+    }
+}
+
+// Raw single-frame result: ray from own head to the aim point, stepping over
+// own colliders (head/weapon) instead of blindly offsetting the origin.
+static bool IsBlockedByWallRaw(void* localPlayer, void* targetPlayer, Vector3 targetPos) {
     g_dbgHitDist = -1.0f;
-    if (dist < 1.5f) return false;
+    g_dbgHitKind = 0;
+    g_dbgHitLayer = -1;
+    if (!localPlayer) return false;
+
+    Vector3 origin = GetHeadPosition(localPlayer);
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return false;
+
+    float totalDist = Vector3::Distance(origin, targetPos);
+    if (totalDist < 1.2f) return false;
     Vector3 dir = Vector3::Normalized(targetPos - origin);
-    // Offset origin 1.5m forward to avoid hitting own collider
-    Vector3 start = origin + dir * 1.5f;
-    float newDist = Vector3::Distance(start, targetPos);
-    Vector3 newDir = Vector3::Normalized(targetPos - start);
-    uint8_t hitBuf[128] = {};
-    bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHit, start, newDir, hitBuf, newDist, -1);
-    if (!hit) return false;
-    float hitDist = *reinterpret_cast<float *>(hitBuf + 28); // RaycastHit.m_Distance @28
-    g_dbgHitDist = hitDist;
-    return hitDist > 0.8f && hitDist < newDist - 0.5f;
+    if (dir == Vector3::Zero()) return false;
+
+    void* localRootTf = GetTransform(localPlayer);
+    void* localHeadTf = GetHeadPositions(localPlayer);
+    void* localHeadCollider = Player_GetHeadCollider(localPlayer);
+    void* localModelRoot = localHeadTf ? OB56::call<void*>(Offsets::TransformGetRoot, localHeadTf) : localRootTf;
+
+    void* targetRootTf = targetPlayer ? GetTransform(targetPlayer) : nullptr;
+    void* targetHeadTf = targetPlayer ? GetHeadPositions(targetPlayer) : nullptr;
+    void* targetHeadCollider = targetPlayer ? Player_GetHeadCollider(targetPlayer) : nullptr;
+    void* targetModelRoot = targetHeadTf ? OB56::call<void*>(Offsets::TransformGetRoot, targetHeadTf) : targetRootTf;
+    // If both models share one scene container, model-root matching is useless.
+    bool modelRootsDistinct = !localModelRoot || !targetModelRoot || localModelRoot != targetModelRoot;
+
+    const float kSurfaceStep = 0.12f; // step just past a skipped surface
+    const float kNearTargetGrace = 0.4f; // hits this close to the aim point don't count
+
+    float consumed = 0.0f;
+    for (int iter = 0; iter < 5; ++iter) {
+        float remaining = totalDist - consumed;
+        if (remaining <= kNearTargetGrace) { g_dbgHitKind = 2; return false; }
+
+        Vector3 segOrigin = origin + dir * consumed;
+        uint8_t hitBuf[128] = {};
+        // QueryTriggerInteraction.Ignore = 1
+        bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHitQTI, segOrigin, dir, hitBuf, remaining, -1, 1);
+        if (!hit) {
+            if (consumed > 0.0f) g_dbgHitKind = 3;
+            g_dbgHitDist = -1.0f;
+            return false;
+        }
+
+        float hitDist = *reinterpret_cast<float *>(hitBuf + 28); // RaycastHit.m_Distance @28
+        float absHitDist = consumed + hitDist;
+        g_dbgHitDist = absHitDist;
+
+        void* collider = OB56::call<void*>(Offsets::RaycastHitGetCollider, hitBuf);
+        if (!collider) {
+            // No collider info: first-segment near hits are assumed to be ours.
+            if (iter == 0 && hitDist < 0.6f) { consumed = absHitDist + kSurfaceStep; continue; }
+            g_dbgHitKind = 1;
+            return absHitDist < totalDist - kNearTargetGrace;
+        }
+
+        if (targetHeadCollider && collider == targetHeadCollider) { g_dbgHitKind = 2; return false; }
+
+        void* hitTf = OB56::call<void*>(Offsets::RaycastHitGetTransform, hitBuf);
+        if (!hitTf) hitTf = get_transform(collider);
+
+        void* hitGO = OB56::call<void*>(Offsets::ComponentGetGameObject, collider);
+        if (hitGO) g_dbgHitLayer = OB56::call<int>(Offsets::GameObjectGetLayer, hitGO);
+
+        bool isSelf = false;
+        if (collider == localHeadCollider) isSelf = true;
+        else if (TransformIsSelfOrChild(hitTf, localRootTf)) isSelf = true;
+        else if (TransformIsSelfOrChild(hitTf, localHeadTf)) isSelf = true;
+        else if (modelRootsDistinct && TransformIsSelfOrChild(hitTf, localModelRoot)) isSelf = true;
+
+        if (!isSelf && hitTf && iter == 0 && absHitDist < 0.6f) {
+            // Fallback: near hit on a transform hugging our own player = carried weapon/body part.
+            Vector3 localPos = GetPlayerLocation(localPlayer);
+            Vector3 hitTfPos = get_position(hitTf);
+            if (std::isfinite(hitTfPos.x) && Vector3::Distance(hitTfPos, localPos) < 1.5f) isSelf = true;
+        }
+
+        if (isSelf) { consumed = absHitDist + kSurfaceStep; continue; }
+
+        if (targetPlayer) {
+            bool isEnemy = TransformIsSelfOrChild(hitTf, targetRootTf) ||
+                           TransformIsSelfOrChild(hitTf, targetHeadTf) ||
+                           (modelRootsDistinct && TransformIsSelfOrChild(hitTf, targetModelRoot));
+            if (isEnemy) { g_dbgHitKind = 2; return false; }
+        }
+
+        if (OB56::call<bool>(Offsets::ColliderGetIsTrigger, collider)) {
+            consumed = absHitDist + kSurfaceStep;
+            g_dbgHitKind = 4;
+            continue;
+        }
+
+        // Real world geometry (or another character) in front of the target.
+        g_dbgHitKind = 1;
+        return absHitDist < totalDist - kNearTargetGrace;
+    }
+    return false;
+}
+
+// Stabilized wrapper: "blocked" needs 3 consecutive frames, unblocking is
+// immediate. Repeated calls for the same enemy within one frame (DrawEsp DBG
+// + AimbotRun) reuse the first result instead of double-counting strikes.
+bool IsBlockedByWall(void* localPlayer, void* targetPlayer, Vector3 targetPos) {
+    bool raw = IsBlockedByWallRaw(localPlayer, targetPlayer, targetPos);
+    if (!targetPlayer) return raw;
+
+    CFTimeInterval now = CACurrentMediaTime();
+    WallCheckState& st = g_wallCheckStates[targetPlayer];
+    if (st.lastTime >= 0.0f && (now - st.lastTime) < 0.005) return st.lastResult;
+    if (st.lastTime < 0.0f || (now - st.lastTime) > 0.5) st.blockedStreak = 0;
+    st.lastTime = now;
+    if (raw) {
+        if (st.blockedStreak < 99) st.blockedStreak++;
+        st.lastResult = st.blockedStreak >= 3;
+    } else {
+        st.blockedStreak = 0;
+        st.lastResult = false;
+    }
+    return st.lastResult;
 }
 
 bool IsWithinFOV(float x, float y, float centerX, float centerY, float fovRadius) {
@@ -750,10 +877,13 @@ void DrawEsp() {
 
     if (dbgNearest) {
         bool dbgVis = IsVisible(dbgNearest);
-        bool dbgBlocked = IsBlockedByWall(LocalPlayer, GetHeadPosition(dbgNearest));
-        char dbgBuf[220];
-        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d rayBlocked=%d hitD=%.2f target=%d nearestD=%.0f",
-                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0, g_dbgHitDist,
+        Vector3 dbgTargetPos = (AimTarget == 0) ? GetHeadPosition(dbgNearest) :
+                               (AimTarget == 1) ? (GetHeadPosition(dbgNearest) - Vector3(0, 0.15f, 0)) :
+                                                  GetHipPosition(dbgNearest);
+        bool dbgBlocked = IsBlockedByWall(LocalPlayer, dbgNearest, dbgTargetPos);
+        char dbgBuf[256];
+        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d ray=%d k=%d hitD=%.2f lay=%d target=%d nD=%.0f",
+                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0, g_dbgHitKind, g_dbgHitDist, g_dbgHitLayer,
                  (targetEnemy == dbgNearest) ? 1 : 0, dbgNearestDist);
         drawList->AddText(ImVec2(16, 70), ImColor(255, 255, 0), dbgBuf);
     }
@@ -839,7 +969,8 @@ void AimbotRun() {
     }
 
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
-    if (currentPlayers.empty()) { targetEnemy = nullptr; return; }
+    if (currentPlayers.empty()) { targetEnemy = nullptr; g_wallCheckStates.clear(); return; }
+    PruneWallCheckStates(currentPlayers);
 
     float closestDistance = FLT_MAX;
     void* closestEnemy = nullptr;
@@ -847,12 +978,12 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        if ((OnlyVisibleEnemies && !IsVisible(targetEnemy)) || (LockVisibleOnly && IsBlockedByWall(LocalPlayer, GetHeadPosition(targetEnemy)))) {
+        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
+                            (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
+                                              GetHipPosition(targetEnemy);
+        if ((OnlyVisibleEnemies && !IsVisible(targetEnemy)) || (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos))) {
             targetEnemy = nullptr;
         } else {
-            Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
-                                 (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
-                                                    GetHipPosition(targetEnemy);
             bool onScreen = false;
             ImVec2 screenPos = world2screen_c(targetPos, onScreen);
             Vector2 vecScreenPos(screenPos.x, screenPos.y);
@@ -884,7 +1015,7 @@ void AimbotRun() {
         Vector2 vecScreenPos(screenPos.x, screenPos.y);
         float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
         if (dist2D > AimbotFOV) continue;
-        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetPos)) continue;
+        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, enemy, targetPos)) continue;
 
         float dist = (AimMode == 0) ?
             Vector3::Distance(targetPos, CameraMain(LocalPlayer)) :

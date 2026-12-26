@@ -16,6 +16,15 @@ struct Offsets {
     static constexpr uintptr_t get_IsVisible = 0x5B21214;
     static constexpr uintptr_t PhysicsRaycast = 0x8E12478; // UnityEngine.Physics.Raycast(Vector3,Vector3,float,int)
     static constexpr uintptr_t PhysicsRaycastHit = 0x8E12F68; // UnityEngine.Physics.Raycast(Vector3,Vector3,RaycastHit&,float,int)
+    static constexpr uintptr_t PhysicsRaycastHitQTI = 0x8E12890; // Physics.Raycast(Vector3,Vector3,RaycastHit&,float,int,QueryTriggerInteraction)
+    static constexpr uintptr_t RaycastHitGetCollider = 0x8E1EEC8; // RaycastHit.get_collider()
+    static constexpr uintptr_t RaycastHitGetTransform = 0x8E1F100; // RaycastHit.get_transform()
+    static constexpr uintptr_t ColliderGetIsTrigger = 0x8E23064; // Collider.get_isTrigger()
+    static constexpr uintptr_t ComponentGetGameObject = 0x8D9AA70; // Component.get_gameObject()
+    static constexpr uintptr_t GameObjectGetLayer = 0x8D9CBE4; // GameObject.get_layer()
+    static constexpr uintptr_t TransformIsChildOf = 0x8DAC918; // Transform.IsChildOf(Transform)
+    static constexpr uintptr_t TransformGetParent = 0x8DA9C90; // Transform.get_parent()
+    static constexpr uintptr_t TransformGetRoot = 0x8DAC498; // Transform.get_root()
     static constexpr uintptr_t GetLocalPlayer = 0x5DB83E4;
     static constexpr uintptr_t CurrentMatch = 0x5DB7F50;
     static constexpr uintptr_t GetRotation = 0x8DAA22C;
