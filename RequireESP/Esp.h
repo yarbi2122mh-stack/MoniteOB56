@@ -1117,7 +1117,7 @@ void AimbotRun() {
                 if (!gDragActive) DragTouchBegin(dragWin, dragView, anchor);
                 float nx = gDragPos.x + stepX;
                 float ny = gDragPos.y + stepY;
-                if (fabsf(nx - anchor.x) > 80.0f || fabsf(ny - anchor.y) > 80.0f) {
+                if (std::abs(nx - anchor.x) > 80.0 || std::abs(ny - anchor.y) > 80.0) {
                     // drift limit reached: restart the drag from the anchor
                     DragTouchEnd();
                     DragTouchBegin(dragWin, dragView, anchor);
