@@ -951,7 +951,10 @@ static void* GetClosestEnemy_OB53(void* CurrentMatch, void* LocalPlayer) {
             float distance = Vector3::Distance(localPos, playerPos);
             if (distance >= 120.0f) continue;
 
-            if (AimScope == 0) { // Aim Fov
+            int scope = AimScope;
+            if (SilentAim && AimScope == 0) scope = 2; // SilentAim: allow picking target even off-crosshair
+
+            if (scope == 0) { // Aim Fov
                 Vector3 dir = Vector3::Normalized(playerPos - localPos);
                 float angle = Vector3::Angle(dir, cameraForward) * 100.0f;
                 ImVec2 screenPos = world2screen_i(playerPos);
@@ -960,7 +963,7 @@ static void* GetClosestEnemy_OB53(void* CurrentMatch, void* LocalPlayer) {
                     shortestMetric = angle;
                     closestEnemy = player;
                 }
-            } else if (AimScope == 1) { // Aim 180
+            } else if (scope == 1) { // Aim 180
                 Vector3 dir = Vector3::Normalized(playerPos - localPos);
                 float angle = Vector3::Angle(dir, cameraForward) * 100.0f;
                 if (angle <= 180.0f && angle < shortestMetric) {
