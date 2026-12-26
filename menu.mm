@@ -1747,6 +1747,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
     } checkboxSettings[] = {
         { ENCRYPT_NS("Aimbot"), &Aimbot },
         { ENCRYPT_NS("Auto Fire"), &AutoFire },
+        { ENCRYPT_NS("Silent Aim"), &SilentAim },
         { ENCRYPT_NS("Show FOV Circle"), &Fov },
         { ENCRYPT_NS("Ignore Bots"), &IgnoreBots },
         { ENCRYPT_NS("Ignore Knocked"), &IgnoreKnocked },

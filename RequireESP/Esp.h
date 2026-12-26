@@ -777,7 +777,9 @@ void AimbotRun() {
     CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
     CGFloat screenHeight = [UIScreen mainScreen].bounds.size.height;
     ImVec2 screenCenter(screenWidth / 2.0f, screenHeight / 2.0f);
-    Vector2 vecScreenCenter(screenCenter.x, screenCenter.y); 
+    Vector2 vecScreenCenter(screenCenter.x, screenCenter.y);
+    static Quaternion afSavedRot;
+    static bool afSavedValid = false;
 
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
@@ -864,8 +866,18 @@ void AimbotRun() {
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
-        if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
+        if (Aimbot && SilentAim) {
+            bool silentActive = firing && (AimWhen != 2 || scoped);
+            if (silentActive) {
+                if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
+                set_aim(LocalPlayer, finalRot);
+            } else if (afSavedValid) {
+                set_aim(LocalPlayer, afSavedRot);
+                afSavedValid = false;
+            }
+        } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
             set_aim(LocalPlayer, finalRot);
+            afSavedValid = false;
         }
 
         if (AutoFire) {
@@ -893,6 +905,10 @@ void AimbotRun() {
         }
     } else {
         targetEnemy = nullptr;
+        if (afSavedValid && LocalPlayer) {
+            set_aim(LocalPlayer, afSavedRot);
+            afSavedValid = false;
+        }
     }
 }
 
