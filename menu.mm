@@ -329,6 +329,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
         @(oxorany("AimType")): @(AimType),
         @(oxorany("AimWhen")): @(AimWhen),
         @(oxorany("AimMode")): @(AimMode),
+        @(oxorany("AimScope")): @(AimScope),
         @(oxorany("AimTarget")): @(AimTarget),
         @(oxorany("menuAlpha")): @(menuAlpha),
         @(oxorany("selectedColorIndex")): @(selectedColorIndex)
@@ -416,6 +417,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     AimType = [dict[@(oxorany("AimType"))] intValue];
     AimWhen = [dict[@(oxorany("AimWhen"))] intValue];
     AimMode = [dict[@(oxorany("AimMode"))] intValue];
+    if (dict[@(oxorany("AimScope"))]) AimScope = [dict[@(oxorany("AimScope"))] intValue];
     AimTarget = [dict[@(oxorany("AimTarget"))] intValue];
 
     menuAlpha = [dict[@(oxorany("menuAlpha"))] floatValue];
@@ -479,6 +481,7 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     AimType = 0;
     AimWhen = 1;
     AimMode = 1;
+    AimScope = 0;
     AimTarget = 0;
 
     selectedColorIndex = 0;
@@ -1782,6 +1785,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
         int *ref;
     } comboBoxes[] = {
         { ENCRYPT_NS("Aim Mode"),     { ENCRYPT_NS("Closest to Player"), ENCRYPT_NS("Closest to Crosshair") }, 2, &AimMode },
+        { ENCRYPT_NS("Aim Scope"),    { ENCRYPT_NS("Aim Fov"), ENCRYPT_NS("Aim 180"), ENCRYPT_NS("Aim 360") }, 3, &AimScope },
         { ENCRYPT_NS("Target Bone"),  { ENCRYPT_NS("Head"), ENCRYPT_NS("Neck"), ENCRYPT_NS("Chest") }, 3, &AimTarget },
         { ENCRYPT_NS("Aim Trigger"),  { ENCRYPT_NS("Always"), ENCRYPT_NS("Only When Shooting"), ENCRYPT_NS("Only When Aiming"), ENCRYPT_NS("Fire + Scope") }, 4, &AimWhen }
     };

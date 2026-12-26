@@ -91,6 +91,7 @@ bool Enable = true;
 bool isAiming = false;
 bool IgnoreBots = false;   // Pode ser ligado/desligado pelo menu
 int AimMode = 1;           // 0 = Mais próximo do jogador | 1 = Mais próximo do centro da mira
+int AimScope = 0;          // 0 = FOV, 1 = 180, 2 = 360
 bool IgnoreKnocked = false; // Ignora inimigos derrubados (knocked)
 bool LockVisibleOnly = true;
 int AimTarget = 0;
@@ -999,16 +1000,28 @@ void AimbotRun() {
 
         bool onScreen = false;
         ImVec2 screenPos = world2screen_c(targetPos, onScreen);
-        if (!onScreen) continue;
-
         Vector2 vecScreenPos(screenPos.x, screenPos.y);
         float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
-        if (dist2D > AimbotFOV) continue;
+
+        if (AimScope == 0) { // FOV
+            if (!onScreen) continue;
+            if (dist2D > AimbotFOV) continue;
+        } else if (AimScope == 1) { // 180 (front)
+            Vector3 toEnemy = Vector3::Normalized(targetPos - CameraMain(LocalPlayer));
+            Vector3 camFwd = GetForward(Component_GetTransform(Camera_main()));
+            float ang = RAD2DEG(acos(fmaxf(-1.0f, fminf(1.0f, Vector3::Dot(camFwd, toEnemy)))));
+            if (ang > 180.0f) continue;
+        } else { // 360
+            // no angle/fov gate
+        }
         if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, enemy, targetPos)) continue;
 
-        float dist = (AimMode == 0) ?
-            Vector3::Distance(targetPos, CameraMain(LocalPlayer)) :
-            dist2D;
+        float dist;
+        if (AimScope == 2) {
+            dist = Vector3::Distance(targetPos, CameraMain(LocalPlayer));
+        } else {
+            dist = (AimMode == 0) ? Vector3::Distance(targetPos, CameraMain(LocalPlayer)) : dist2D;
+        }
 
         if (dist + switchThreshold < closestDistance) {
             closestDistance = dist;

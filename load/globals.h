@@ -46,7 +46,7 @@ extern float AimbotFOV;
 extern int AimCheck;
 extern int AimType;
 extern int AimWhen;
-extern int AimMode;
+extern int AimMode;\nextern int AimScope;
 extern bool Aimbot;
 extern float AimDis;
 extern bool Enable;
