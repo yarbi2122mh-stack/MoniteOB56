@@ -905,6 +905,47 @@ static void AFDispatchTouch(UIView *targetView, UIWindow *window, CGPoint window
     }
 }
 
+// --- Screen-space aim steering (adapted from the external aimbot: smooth
+// step toward the target's screen position, clamped per-frame delta).
+// Instead of moving a mouse cursor we drag the camera with one persistent
+// injected touch (Began once -> Moved each frame -> Ended when lock drops).
+static AFUITouch *gDragTouch = nil;
+static UIView *gDragView = nil;
+static bool gDragActive = false;
+static CGPoint gDragPos = CGPointZero;
+
+static void DragTouchBegin(UIWindow *window, UIView *view, CGPoint p) {
+    if (!window || !view) return;
+    gDragTouch = [[AFUITouch alloc] init];
+    gDragTouch.afPhase = UITouchPhaseBegan;
+    gDragTouch.afLocation = p;
+    gDragTouch.afWindow = window;
+    gDragTouch.afView = view;
+    gDragTouch.afTimestamp = CACurrentMediaTime();
+    gDragView = view;
+    gDragPos = p;
+    gDragActive = true;
+    [view touchesBegan:[NSSet setWithObject:gDragTouch] withEvent:nil];
+}
+
+static void DragTouchMove(CGPoint p) {
+    if (!gDragActive || !gDragTouch || !gDragView) return;
+    gDragTouch.afPhase = UITouchPhaseMoved;
+    gDragTouch.afLocation = p;
+    gDragTouch.afTimestamp = CACurrentMediaTime();
+    gDragPos = p;
+    [gDragView touchesMoved:[NSSet setWithObject:gDragTouch] withEvent:nil];
+}
+
+static void DragTouchEnd(void) {
+    if (!gDragActive || !gDragTouch || !gDragView) { gDragActive = false; gDragTouch = nil; return; }
+    gDragTouch.afPhase = UITouchPhaseEnded;
+    gDragTouch.afTimestamp = CACurrentMediaTime();
+    [gDragView touchesEnded:[NSSet setWithObject:gDragTouch] withEvent:nil];
+    gDragTouch = nil;
+    gDragActive = false;
+}
+
 void AimbotRun() {
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 
@@ -928,11 +969,12 @@ void AimbotRun() {
     if (!LocalPlayer || !Camera) {
         targetEnemy = nullptr;
         ClearBoneHistory();
+        DragTouchEnd();
         return;
     }
 
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
-    if (currentPlayers.empty()) { targetEnemy = nullptr; g_wallCheckStates.clear(); return; }
+    if (currentPlayers.empty()) { targetEnemy = nullptr; g_wallCheckStates.clear(); DragTouchEnd(); return; }
     PruneWallCheckStates(currentPlayers);
 
     float closestDistance = FLT_MAX;
@@ -1048,6 +1090,45 @@ void AimbotRun() {
             afSavedValid = false;
         }
 
+        // Screen-space steering (external-aimbot style): instead of only
+        // writing the aim rotation, drag the camera toward the target's
+        // screen position with a smoothed, per-frame clamped step.
+        bool steerActive = Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped));
+        if (steerActive) {
+            bool steerOnScreen = false;
+            ImVec2 steerScreen = world2screen_c(targetPos, steerOnScreen);
+            float errX = steerScreen.x - screenCenter.x;
+            float errY = steerScreen.y - screenCenter.y;
+            float errR = sqrtf(errX * errX + errY * errY);
+            if (steerOnScreen && errR <= AimbotFOV && errR > 1.0f) {
+                const float kSmooth = 6.0f;   // higher = slower/smoother step
+                const float kMaxStep = 18.0f; // clamp per-frame drag delta (points)
+                float stepX = errX / kSmooth;
+                float stepY = errY / kSmooth;
+                float mag = sqrtf(stepX * stepX + stepY * stepY);
+                if (mag > kMaxStep && mag > 0.0001f) {
+                    float sc = kMaxStep / mag;
+                    stepX *= sc;
+                    stepY *= sc;
+                }
+                UIWindow *dragWin = [UIApplication sharedApplication].keyWindow;
+                UIView *dragView = AFFindGameView(dragWin);
+                CGPoint anchor = CGPointMake(screenWidth * 0.65f, screenHeight * 0.35f);
+                if (!gDragActive) DragTouchBegin(dragWin, dragView, anchor);
+                float nx = gDragPos.x + stepX;
+                float ny = gDragPos.y + stepY;
+                if (fabsf(nx - anchor.x) > 80.0f || fabsf(ny - anchor.y) > 80.0f) {
+                    // drift limit reached: restart the drag from the anchor
+                    DragTouchEnd();
+                    DragTouchBegin(dragWin, dragView, anchor);
+                } else {
+                    DragTouchMove(CGPointMake(nx, ny));
+                }
+            }
+        } else {
+            DragTouchEnd();
+        }
+
         if (AutoFire) {
             bool afOnScreen = false;
             ImVec2 afScreenPos = world2screen_c(targetPos, afOnScreen);
@@ -1073,6 +1154,7 @@ void AimbotRun() {
         }
     } else {
         targetEnemy = nullptr;
+        DragTouchEnd();
         if (afSavedValid && LocalPlayer) {
             set_aim(LocalPlayer, afSavedRot);
             afSavedValid = false;
