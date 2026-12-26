@@ -903,19 +903,80 @@ static void AFDispatchTouch(UIView *targetView, UIWindow *window, CGPoint window
 }
 
 
+// OB53-style hitbox (ported)
 static Vector3 GetAimBonePosition(void* player) {
     if (!player) return Vector3::Zero();
-    if (AimTarget == 0) {
-        // Head (direct, small natural offset - no upward lift)
-        return GetHeadPosition(player) + Vector3(0, 0.06f, 0);
-    } else if (AimTarget == 1) {
-        // Neck
-        return GetHeadPosition(player) - Vector3(0, 0.15f, 0);
-    } else {
-        // Chest (real chest, not hip)
-        Vector3 chest = GetChestPosition(player);
-        if (chest == Vector3::Zero()) chest = GetHeadPosition(player) - Vector3(0, 0.35f, 0);
-        return chest;
+    switch (AimTarget) {
+        case 0: // Head
+            return GetHeadPosition(player);
+        case 1: { // Neck
+            Vector3 headPos = GetHeadPosition(player);
+            if (headPos == Vector3::Zero()) return headPos;
+            return Vector3(headPos.x, headPos.y - 0.1f, headPos.z);
+        }
+        case 2: { // Body/Chest
+            Vector3 headPos = GetHeadPosition(player);
+            if (headPos == Vector3::Zero()) return headPos;
+            return Vector3(headPos.x, headPos.y - 0.2f, headPos.z);
+        }
+        default:
+            return GetHeadPosition(player);
+    }
+}
+
+// OB53-style closest enemy selection (ported)
+static void* GetClosestEnemy_OB53(void* CurrentMatch, void* LocalPlayer) {
+    try {
+        float shortestMetric = 120.0f;
+        void* closestEnemy = NULL;
+        if (!CurrentMatch || !LocalPlayer) return NULL;
+
+        std::vector<void*> players = GetEnemies(CurrentMatch);
+        if (players.empty()) return NULL;
+
+        Vector3 localPos = GetPlayerLocation(LocalPlayer);
+        ImVec2 center = ImVec2(ImGui::GetIO().DisplaySize.x / 2, ImGui::GetIO().DisplaySize.y / 2);
+        void* camera = Camera_main();
+        if (!camera) return NULL;
+        Vector3 cameraForward = GetForward(Component_GetTransform(camera));
+
+        for (size_t i = 0; i < players.size(); i++) {
+            void* player = players[i];
+            if (!player || player == LocalPlayer || IsTeammate(player)) continue;
+            if (IgnoreKnocked && get_IsDieing(player)) continue;
+            if (LockVisibleOnly && !IsVisible(player)) continue;
+
+            Vector3 playerPos = GetAimBonePosition(player);
+            if (playerPos == Vector3::Zero()) continue;
+            float distance = Vector3::Distance(localPos, playerPos);
+            if (distance >= 120.0f) continue;
+
+            if (AimScope == 0) { // Aim Fov
+                Vector3 dir = Vector3::Normalized(playerPos - localPos);
+                float angle = Vector3::Angle(dir, cameraForward) * 100.0f;
+                ImVec2 screenPos = world2screen_i(playerPos);
+                bool onScreen = isFov(Vector3(screenPos.x, screenPos.y, 0), Vector3(center.x, center.y, 0), (int)AimbotFOV);
+                if (angle <= AimbotFOV && onScreen && angle < shortestMetric) {
+                    shortestMetric = angle;
+                    closestEnemy = player;
+                }
+            } else if (AimScope == 1) { // Aim 180
+                Vector3 dir = Vector3::Normalized(playerPos - localPos);
+                float angle = Vector3::Angle(dir, cameraForward) * 100.0f;
+                if (angle <= 180.0f && angle < shortestMetric) {
+                    shortestMetric = angle;
+                    closestEnemy = player;
+                }
+            } else { // Aim 360
+                if (distance < shortestMetric) {
+                    shortestMetric = distance;
+                    closestEnemy = player;
+                }
+            }
+        }
+        return closestEnemy;
+    } catch (...) {
+        return NULL;
     }
 }
 
@@ -928,129 +989,69 @@ void AimbotRun() {
     Vector2 vecScreenCenter(screenCenter.x, screenCenter.y);
     static Quaternion afSavedRot;
     static bool afSavedValid = false;
-    static int afHoldFrames = 0;
 
     void* CurrentMatch = Curent_Match();
-    if (!CurrentMatch) {
-        ClearBoneHistory();
-        return;
-    }
+    if (!CurrentMatch) { ClearBoneHistory(); return; }
 
     void* LocalPlayer = GetLocalPlayer(CurrentMatch);
-    void* Camera = Camera_main();
+    if (!LocalPlayer || !get_transform(LocalPlayer)) return;
 
-    if (!LocalPlayer || !Camera) {
-        targetEnemy = nullptr;
-        ClearBoneHistory();
-        return;
-    }
+    if (!Aimbot && !SilentAim) return;
 
-    std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
-    if (currentPlayers.empty()) { targetEnemy = nullptr; g_wallCheckStates.clear(); return; }
-    PruneWallCheckStates(currentPlayers);
+    void* closestEnemy = GetClosestEnemy_OB53(CurrentMatch, LocalPlayer);
+    if (!closestEnemy || !get_transform(closestEnemy)) return;
 
-    float closestDistance = FLT_MAX;
-    void* closestEnemy = nullptr;
-    float switchThreshold = 5.0f;
+    Vector3 EnemyLocation = GetAimBonePosition(closestEnemy);
+    if (EnemyLocation == Vector3::Zero()) return;
 
-    auto aimOrigin = [&](void* lp) -> Vector3 {
-        // Direct from muzzle (right hand) to bone; fallback to AimStart height on centerline.
-        Vector3 gun = GetRightHandPosition(lp);
-        Vector3 feet = GetPlayerLocation(lp);
-        if (gun == Vector3::Zero() || !std::isfinite(gun.x) || !std::isfinite(gun.y) || !std::isfinite(gun.z) ||
-            Vector3::Distance(gun, feet) > 3.0f) {
-            Vector3 aimStart = OB56::call<Vector3>(Offsets::AimStartPosition, lp);
-            Vector3 head = GetHeadPosition(lp);
-            if (std::isfinite(aimStart.y) && aimStart.y > 0.1f && head != Vector3::Zero())
-                gun = Vector3(head.x, aimStart.y, head.z);
-            else if (head != Vector3::Zero())
-                gun = head - Vector3(0, 0.18f, 0);
-            else
-                gun = feet + Vector3(0, 1.4f, 0);
-        }
-        return gun;
-    };
+    Vector3 PlayerLocation = CameraMain(LocalPlayer);
+    if (PlayerLocation == Vector3::Zero()) return;
 
-    if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
-    if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        Vector3 targetPos = GetAimBonePosition(targetEnemy);
-        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos)) {
-            targetEnemy = nullptr;
-        } else {
-            bool onScreen = false;
-            ImVec2 screenPos = world2screen_c(targetPos, onScreen);
-            Vector2 vecScreenPos(screenPos.x, screenPos.y);
-            float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
-            if (onScreen && dist2D <= AimbotFOV) {
-                closestEnemy = targetEnemy;
-                closestDistance = (AimMode == 0) ?
-                    Vector3::Distance(targetPos, CameraMain(LocalPlayer)) :
-                    dist2D;
+    bool IsScopeOn = get_IsSighting(LocalPlayer);
+    bool IsFiringNow = get_IsFiring(LocalPlayer);
+
+    bool shouldAim =
+        (AimWhen == 0) ||
+        (AimWhen == 1 && IsFiringNow) ||
+        (AimWhen == 2 && IsScopeOn) ||
+        (AimWhen == 3 && (IsFiringNow || IsScopeOn));
+
+    if (shouldAim && (!LockVisibleOnly || IsVisible(closestEnemy))) {
+
+        if (get_IsDieing(closestEnemy) && IgnoreKnocked) {
+            // switch to next target (ported OB53)
+            float shortestDistance = 100.0f;
+            void* newTarget = NULL;
+            std::vector<void*> players = GetEnemies(CurrentMatch);
+            for (size_t u = 0; u < players.size(); u++) {
+                void* Player = players[u];
+                if (!Player || Player == LocalPlayer || IsTeammate(Player) || Player == closestEnemy) continue;
+                if (IgnoreKnocked && get_IsDieing(Player)) continue;
+                if (LockVisibleOnly && !IsVisible(Player)) continue;
+                Vector3 PlayerPos = GetAimBonePosition(Player);
+                float distance = Vector3::Distance(PlayerLocation, PlayerPos);
+                if (distance < 300 && distance < shortestDistance) {
+                    shortestDistance = distance;
+                    newTarget = Player;
+                }
+            }
+            if (newTarget) {
+                EnemyLocation = GetAimBonePosition(newTarget);
+                closestEnemy = newTarget;
             } else {
-                targetEnemy = nullptr;
+                return;
             }
         }
-    }
 
-    for (void* enemy : currentPlayers) {
-        if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
-        if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
-
-        Vector3 targetPos = GetAimBonePosition(enemy);
-
-        bool onScreen = false;
-        ImVec2 screenPos = world2screen_c(targetPos, onScreen);
-        Vector2 vecScreenPos(screenPos.x, screenPos.y);
-        float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
-
-        if (AimScope == 0) { // FOV
-            if (!onScreen) continue;
-            if (dist2D > AimbotFOV) continue;
-        } else if (AimScope == 1) { // 180 (front)
-            Vector3 toEnemy = Vector3::Normalized(targetPos - CameraMain(LocalPlayer));
-            Vector3 camFwd = GetForward(Component_GetTransform(Camera_main()));
-            float ang = RAD2DEG(acos(fmaxf(-1.0f, fminf(1.0f, Vector3::Dot(camFwd, toEnemy)))));
-            if (ang > 180.0f) continue;
-        } else { // 360
-            // no angle/fov gate
-        }
-        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, enemy, targetPos)) continue;
-
-        float dist;
-        if (AimScope == 2) {
-            dist = Vector3::Distance(targetPos, CameraMain(LocalPlayer));
-        } else {
-            dist = (AimMode == 0) ? Vector3::Distance(targetPos, CameraMain(LocalPlayer)) : dist2D;
-        }
-
-        if (dist + switchThreshold < closestDistance) {
-            closestDistance = dist;
-            closestEnemy = enemy;
-        }
-    }
-
-    if (closestEnemy) {
-        targetEnemy = closestEnemy;
-        Vector3 targetPos = GetAimBonePosition(closestEnemy);
-
-        // Direct aim: muzzle -> selected bone (no upward lift)
-        Vector3 gunOrigin = aimOrigin(LocalPlayer);
-        Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, gunOrigin);
-        Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation,LocalPlayer);
-        Quaternion finalRot = Quaternion::Lerp(currentRot, aimRot, AimSpeed);
-
-        bool scoped = get_IsSighting(LocalPlayer);
-        bool firing = get_IsFiring(LocalPlayer);
-
-        bool shouldAim = (AimWhen == 0) ||
-                          (AimWhen == 1 && firing) ||
-                          (AimWhen == 2 && scoped) ||
-                          (AimWhen == 3 && (firing || scoped));
+        // OB53 aim: from CameraMain to hitbox (direct), 0.05f height bias
+        Quaternion TargetLook = GetRotationToTheLocation(EnemyLocation, 0.05f, PlayerLocation);
+        Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation, LocalPlayer);
+        Quaternion finalRot = Quaternion::Lerp(currentRot, TargetLook, AimSpeed);
 
         if (SilentAim) {
-            if (firing) afHoldFrames = 3;
-            else if (afHoldFrames > 0) afHoldFrames--;
-            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen == 0 || AimWhen == 1 || AimWhen == 3 || (AimWhen == 2 && scoped));
+            static int afHoldFrames = 0;
+            if (IsFiringNow) afHoldFrames = 3; else if (afHoldFrames > 0) afHoldFrames--;
+            bool silentActive = (IsFiringNow || afHoldFrames > 0) && (AimWhen == 0 || AimWhen == 1 || AimWhen == 3 || (AimWhen == 2 && IsScopeOn));
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                 set_aim(LocalPlayer, finalRot);
@@ -1058,39 +1059,39 @@ void AimbotRun() {
                 set_aim(LocalPlayer, afSavedRot);
                 afSavedValid = false;
             }
-        } else if (Aimbot && shouldAim) {
+        } else if (Aimbot) {
             set_aim(LocalPlayer, finalRot);
             afSavedValid = false;
         }
-
-        if (AutoFire) {
-            bool afOnScreen = false;
-            ImVec2 afScreenPos = world2screen_c(targetPos, afOnScreen);
-            float afDist2D = Vector2::Distance(vecScreenCenter, Vector2(afScreenPos.x, afScreenPos.y));
-            bool afReady = afOnScreen && afDist2D <= AutoFireRadius && IsVisible(closestEnemy) && (AimWhen != 2 || scoped);
-            static void *afTarget = nullptr;
-            static CFTimeInterval afLockTime = 0;
-            static CFTimeInterval afLastFire = 0;
-            CFTimeInterval afNow = CACurrentMediaTime();
-            if (afTarget != closestEnemy) { afTarget = closestEnemy; afLockTime = afNow; }
-            if (afReady && (afNow - afLockTime) >= (AutoFireDelay / 1000.0) && (afNow - afLastFire) >= 0.18) {
-                afLastFire = afNow;
-                UIWindow *afWindow = [UIApplication sharedApplication].keyWindow;
-                UIView *afGameView = AFFindGameView(afWindow);
-                if (afWindow && afGameView) {
-                    CGPoint afPoint = CGPointMake(screenWidth * AutoFirePosX / 100.0f, screenHeight * AutoFirePosY / 100.0f);
-                    AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseBegan);
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.07 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseEnded);
-                    });
-                }
-            }
-        }
     } else {
-        targetEnemy = nullptr;
         if (afSavedValid && LocalPlayer) {
             set_aim(LocalPlayer, afSavedRot);
             afSavedValid = false;
+        }
+    }
+
+    if (AutoFire && closestEnemy) {
+        Vector3 targetPos = GetAimBonePosition(closestEnemy);
+        bool afOnScreen = false;
+        ImVec2 afScreenPos = world2screen_c(targetPos, afOnScreen);
+        float afDist2D = Vector2::Distance(vecScreenCenter, Vector2(afScreenPos.x, afScreenPos.y));
+        bool afReady = afOnScreen && afDist2D <= AutoFireRadius && IsVisible(closestEnemy) && (AimWhen != 2 || IsScopeOn);
+        static void *afTarget = nullptr;
+        static CFTimeInterval afLockTime = 0;
+        static CFTimeInterval afLastFire = 0;
+        CFTimeInterval afNow = CACurrentMediaTime();
+        if (afTarget != closestEnemy) { afTarget = closestEnemy; afLockTime = afNow; }
+        if (afReady && (afNow - afLockTime) >= (AutoFireDelay / 1000.0) && (afNow - afLastFire) >= 0.18) {
+            afLastFire = afNow;
+            UIWindow *afWindow = [UIApplication sharedApplication].keyWindow;
+            UIView *afGameView = AFFindGameView(afWindow);
+            if (afWindow && afGameView) {
+                CGPoint afPoint = CGPointMake(screenWidth * AutoFirePosX / 100.0f, screenHeight * AutoFirePosY / 100.0f);
+                AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseBegan);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.07 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseEnded);
+                });
+            }
         }
     }
 }
