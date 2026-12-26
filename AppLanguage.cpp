@@ -87,7 +87,6 @@ std::string LocalizedString(const std::string& key) {
         if (key == oxorany("Show FOV Circle")) return oxorany("Mostrar círculo FOV");
         if (key == oxorany("Ignore Bots")) return oxorany("Ignorar bots");
         if (key == oxorany("Ignore Knocked")) return oxorany("Ignorar derrubados");
-        if (key == oxorany("Only Visible")) return oxorany("Apenas visíveis");
         if (key == oxorany("Limit Aim to FOV")) return oxorany("Limitar Mira ao FOV");
     
         if (key == oxorany("Aim Mode")) return oxorany("Modo de Mira");
@@ -217,7 +216,6 @@ std::string LocalizedString(const std::string& key) {
         if (key == oxorany("Show FOV Circle")) return oxorany("Show FOV Circle");
         if (key == oxorany("Ignore Bots")) return oxorany("Ignore Bots");
         if (key == oxorany("Ignore Knocked")) return oxorany("Ignore Knocked");
-        if (key == oxorany("Only Visible")) return oxorany("Only Visible");
         if (key == oxorany("Limit Aim to FOV")) return oxorany("Limit Aim to FOV");
     
         if (key == oxorany("Aim Mode")) return oxorany("Aim Mode");
@@ -347,7 +345,6 @@ std::string LocalizedString(const std::string& key) {
         if (key == oxorany("Show FOV Circle")) return oxorany("Hiển thị vòng FOV");
         if (key == oxorany("Ignore Bots")) return oxorany("Bỏ qua bot");
         if (key == oxorany("Ignore Knocked")) return oxorany("Bỏ qua bị hạ gục");
-        if (key == oxorany("Only Visible")) return oxorany("Chỉ kẻ địch nhìn thấy");
         if (key == oxorany("Limit Aim to FOV")) return oxorany("Giới hạn tầm ngắm FOV");
 
         if (key == oxorany("Aim Mode")) return oxorany("Chế độ ngắm");
@@ -477,7 +474,6 @@ std::string LocalizedString(const std::string& key) {
         if (key == oxorany("Show FOV Circle")) return oxorany("Mostrar círculo FOV");
         if (key == oxorany("Ignore Bots")) return oxorany("Ignorar bots");
         if (key == oxorany("Ignore Knocked")) return oxorany("Ignorar derribados");
-        if (key == oxorany("Only Visible")) return oxorany("Solo visibles");
         if (key == oxorany("Limit Aim to FOV")) return oxorany("Limitar puntería a FOV");
     
         if (key == oxorany("Aim Mode")) return oxorany("Modo de puntería");

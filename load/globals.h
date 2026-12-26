@@ -73,7 +73,6 @@ extern ImFont* g_espFont;
 
 extern bool IgnoreBots; 
 extern bool IgnoreKnocked; 
-extern bool OnlyVisibleEnemies;
 extern bool LockVisibleOnly;
 extern bool norecoil;
 extern bool LimitToFOV;

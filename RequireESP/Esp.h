@@ -92,7 +92,6 @@ bool isAiming = false;
 bool IgnoreBots = false;   // Pode ser ligado/desligado pelo menu
 int AimMode = 1;           // 0 = Mais próximo do jogador | 1 = Mais próximo do centro da mira
 bool IgnoreKnocked = false; // Ignora inimigos derrubados (knocked)
-bool OnlyVisibleEnemies = false;
 bool LockVisibleOnly = true;
 int AimTarget = 0;
 bool ESPSkeleton = false;
@@ -428,10 +427,6 @@ bool IsVisible(void* player) {
     return get_IsVisible(player);
 }
 
-static float g_dbgHitDist = -1.0f;
-static int g_dbgHitKind = 0; // 0=none 1=wall 2=enemy 3=clear after self-skip 4=trigger-skip
-static int g_dbgHitLayer = -1;
-
 static bool TransformIsSelfOrChild(void* tf, void* rootTf) {
     if (!tf || !rootTf) return false;
     if (tf == rootTf) return true;
@@ -455,9 +450,6 @@ static void PruneWallCheckStates(const std::vector<void*>& alive) {
 // Raw single-frame result: ray from own head to the aim point, stepping over
 // own colliders (head/weapon) instead of blindly offsetting the origin.
 static bool IsBlockedByWallRaw(void* localPlayer, void* targetPlayer, Vector3 targetPos) {
-    g_dbgHitDist = -1.0f;
-    g_dbgHitKind = 0;
-    g_dbgHitLayer = -1;
     if (!localPlayer) return false;
 
     Vector3 origin = GetHeadPosition(localPlayer);
@@ -486,37 +478,28 @@ static bool IsBlockedByWallRaw(void* localPlayer, void* targetPlayer, Vector3 ta
     float consumed = 0.0f;
     for (int iter = 0; iter < 5; ++iter) {
         float remaining = totalDist - consumed;
-        if (remaining <= kNearTargetGrace) { g_dbgHitKind = 2; return false; }
+        if (remaining <= kNearTargetGrace) return false;
 
         Vector3 segOrigin = origin + dir * consumed;
         uint8_t hitBuf[128] = {};
         // QueryTriggerInteraction.Ignore = 1
         bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHitQTI, segOrigin, dir, hitBuf, remaining, -1, 1);
-        if (!hit) {
-            if (consumed > 0.0f) g_dbgHitKind = 3;
-            g_dbgHitDist = -1.0f;
-            return false;
-        }
+        if (!hit) return false;
 
         float hitDist = *reinterpret_cast<float *>(hitBuf + 28); // RaycastHit.m_Distance @28
         float absHitDist = consumed + hitDist;
-        g_dbgHitDist = absHitDist;
 
         void* collider = OB56::call<void*>(Offsets::RaycastHitGetCollider, hitBuf);
         if (!collider) {
             // No collider info: first-segment near hits are assumed to be ours.
             if (iter == 0 && hitDist < 0.6f) { consumed = absHitDist + kSurfaceStep; continue; }
-            g_dbgHitKind = 1;
             return absHitDist < totalDist - kNearTargetGrace;
         }
 
-        if (targetHeadCollider && collider == targetHeadCollider) { g_dbgHitKind = 2; return false; }
+        if (targetHeadCollider && collider == targetHeadCollider) return false;
 
         void* hitTf = OB56::call<void*>(Offsets::RaycastHitGetTransform, hitBuf);
         if (!hitTf) hitTf = get_transform(collider);
-
-        void* hitGO = OB56::call<void*>(Offsets::ComponentGetGameObject, collider);
-        if (hitGO) g_dbgHitLayer = OB56::call<int>(Offsets::GameObjectGetLayer, hitGO);
 
         bool isSelf = false;
         if (collider == localHeadCollider) isSelf = true;
@@ -537,17 +520,15 @@ static bool IsBlockedByWallRaw(void* localPlayer, void* targetPlayer, Vector3 ta
             bool isEnemy = TransformIsSelfOrChild(hitTf, targetRootTf) ||
                            TransformIsSelfOrChild(hitTf, targetHeadTf) ||
                            (modelRootsDistinct && TransformIsSelfOrChild(hitTf, targetModelRoot));
-            if (isEnemy) { g_dbgHitKind = 2; return false; }
+            if (isEnemy) return false;
         }
 
         if (OB56::call<bool>(Offsets::ColliderGetIsTrigger, collider)) {
             consumed = absHitDist + kSurfaceStep;
-            g_dbgHitKind = 4;
             continue;
         }
 
         // Real world geometry (or another character) in front of the target.
-        g_dbgHitKind = 1;
         return absHitDist < totalDist - kNearTargetGrace;
     }
     return false;
@@ -682,9 +663,6 @@ void DrawEsp() {
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
     if (currentPlayers.empty()) { targetEnemy = nullptr; return; }
 
-    void* dbgNearest = nullptr;
-    float dbgNearestDist = FLT_MAX;
-
     for (void* player : currentPlayers) {
         if (!player || !get_main() || IsTeammate(player)) continue;
 
@@ -696,13 +674,6 @@ void DrawEsp() {
         ImVec2 headScreen = world2screen_c(headPos3D, onScreenHead);
         ImVec2 footScreen = world2screen_c(footPos3D, onScreenFoot);
         if (!onScreenHead || !onScreenFoot) continue;
-
-        {
-            float dbgDx = headScreen.x - screenCenter.x;
-            float dbgDy = headScreen.y - screenCenter.y;
-            float dbgD2 = ImSqrt(dbgDx * dbgDx + dbgDy * dbgDy);
-            if (dbgD2 < dbgNearestDist) { dbgNearestDist = dbgD2; dbgNearest = player; }
-        }
 
         float boxHeight = fabs(headScreen.y - footScreen.y);
         float boxWidth = boxHeight * 0.6f;
@@ -875,18 +846,6 @@ void DrawEsp() {
         }
     }
 
-    if (dbgNearest) {
-        bool dbgVis = IsVisible(dbgNearest);
-        Vector3 dbgTargetPos = (AimTarget == 0) ? GetHeadPosition(dbgNearest) :
-                               (AimTarget == 1) ? (GetHeadPosition(dbgNearest) - Vector3(0, 0.15f, 0)) :
-                                                  GetHipPosition(dbgNearest);
-        bool dbgBlocked = IsBlockedByWall(LocalPlayer, dbgNearest, dbgTargetPos);
-        char dbgBuf[256];
-        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d ray=%d k=%d hitD=%.2f lay=%d target=%d nD=%.0f",
-                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0, g_dbgHitKind, g_dbgHitDist, g_dbgHitLayer,
-                 (targetEnemy == dbgNearest) ? 1 : 0, dbgNearestDist);
-        drawList->AddText(ImVec2(16, 70), ImColor(255, 255, 0), dbgBuf);
-    }
 }
 
 @interface AFUITouch : UITouch
@@ -981,7 +940,7 @@ void AimbotRun() {
         Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
                             (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
                                               GetHipPosition(targetEnemy);
-        if ((OnlyVisibleEnemies && !IsVisible(targetEnemy)) || (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos))) {
+        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos)) {
             targetEnemy = nullptr;
         } else {
             bool onScreen = false;
@@ -1001,7 +960,6 @@ void AimbotRun() {
 
     for (void* enemy : currentPlayers) {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
-        if (OnlyVisibleEnemies && !IsVisible(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
         Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
