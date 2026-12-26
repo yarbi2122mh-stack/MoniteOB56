@@ -428,14 +428,20 @@ bool IsVisible(void* player) {
     return get_IsVisible(player);
 }
 
+static float g_dbgHitDist = -1.0f;
+
 bool IsBlockedByWall(void* localPlayer, Vector3 targetPos) {
     Vector3 origin = GetHeadPosition(localPlayer);
     float dist = Vector3::Distance(origin, targetPos);
+    g_dbgHitDist = -1.0f;
     if (dist < 1.0f) return false;
     Vector3 dir = Vector3::Normalized(targetPos - origin);
-    float maxDist = dist - 0.75f;
-    if (maxDist <= 0.0f) return false;
-    return OB56::call<bool>(Offsets::PhysicsRaycast, origin, dir, maxDist, -1);
+    uint8_t hitBuf[128] = {};
+    bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHit, origin, dir, hitBuf, dist, -1);
+    if (!hit) return false;
+    float hitDist = *reinterpret_cast<float *>(hitBuf + 28); // RaycastHit.m_Distance @28
+    g_dbgHitDist = hitDist;
+    return hitDist > 0.8f && hitDist < dist - 0.5f;
 }
 
 bool IsWithinFOV(float x, float y, float centerX, float centerY, float fovRadius) {
@@ -742,8 +748,8 @@ void DrawEsp() {
         bool dbgVis = IsVisible(dbgNearest);
         bool dbgBlocked = IsBlockedByWall(LocalPlayer, GetHeadPosition(dbgNearest));
         char dbgBuf[220];
-        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d rayBlocked=%d target=%d nearestD=%.0f",
-                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0,
+        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d rayBlocked=%d hitD=%.2f target=%d nearestD=%.0f",
+                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0, g_dbgHitDist,
                  (targetEnemy == dbgNearest) ? 1 : 0, dbgNearestDist);
         drawList->AddText(ImVec2(16, 70), ImColor(255, 255, 0), dbgBuf);
     }
