@@ -1029,10 +1029,15 @@ void AimbotRun() {
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
+        bool shouldAim = (AimWhen == 0) ||
+                          (AimWhen == 1 && firing) ||
+                          (AimWhen == 2 && scoped) ||
+                          (AimWhen == 3 && (firing || scoped));
+
         if (SilentAim) {
             if (firing) afHoldFrames = 3;
             else if (afHoldFrames > 0) afHoldFrames--;
-            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
+            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen == 0 || AimWhen == 1 || AimWhen == 3 || (AimWhen == 2 && scoped));
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                 set_aim(LocalPlayer, finalRot);
@@ -1040,7 +1045,7 @@ void AimbotRun() {
                 set_aim(LocalPlayer, afSavedRot);
                 afSavedValid = false;
             }
-        } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
+        } else if (Aimbot && shouldAim) {
             set_aim(LocalPlayer, finalRot);
             afSavedValid = false;
         }

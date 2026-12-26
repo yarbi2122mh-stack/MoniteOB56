@@ -1783,7 +1783,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
     } comboBoxes[] = {
         { ENCRYPT_NS("Aim Mode"),     { ENCRYPT_NS("Closest to Player"), ENCRYPT_NS("Closest to Crosshair") }, 2, &AimMode },
         { ENCRYPT_NS("Target Bone"),  { ENCRYPT_NS("Head"), ENCRYPT_NS("Neck"), ENCRYPT_NS("Chest") }, 3, &AimTarget },
-        { ENCRYPT_NS("Aim Trigger"),  { ENCRYPT_NS("Always"), ENCRYPT_NS("Only When Shooting"), ENCRYPT_NS("Only When Aiming") }, 3, &AimWhen }
+        { ENCRYPT_NS("Aim Trigger"),  { ENCRYPT_NS("Always"), ENCRYPT_NS("Only When Shooting"), ENCRYPT_NS("Only When Aiming"), ENCRYPT_NS("Fire + Scope") }, 4, &AimWhen }
     };
 
     for (int i = 0; i < sizeof(comboBoxes) / sizeof(comboBoxes[0]); i++) {
