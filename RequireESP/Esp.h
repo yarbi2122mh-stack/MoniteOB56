@@ -99,10 +99,6 @@ bool SilentAim = false;
 bool LimitToFOV = false;
 bool enableESP = false;
 float AimSpeed = 1.0f; // Valor entre 0.0f e 1.0f — 1.0 mira instantaneamente, 0.1 é bem lento
-float AimOffX = -0.25f; // Aim compensation (meters): positive = aim RIGHT of the bone.
-                        // Shots land right+low of the aim point (bullet spawn offset),
-                        // so the default aims left to cancel it. Tune in menu.
-float AimOffY = 0.35f;  // Aim compensation (meters): positive = aim ABOVE the bone.
 bool AutoFire = false;
 float AutoFireDelay = 80.0f;
 float AutoFirePosX = 82.0f;
@@ -905,46 +901,6 @@ static void AFDispatchTouch(UIView *targetView, UIWindow *window, CGPoint window
     }
 }
 
-// --- Screen-space aim steering (adapted from the external aimbot: smooth
-// step toward the target's screen position, clamped per-frame delta).
-// Instead of moving a mouse cursor we drag the camera with one persistent
-// injected touch (Began once -> Moved each frame -> Ended when lock drops).
-static AFUITouch *gDragTouch = nil;
-static UIView *gDragView = nil;
-static bool gDragActive = false;
-static CGPoint gDragPos = CGPointZero;
-
-static void DragTouchBegin(UIWindow *window, UIView *view, CGPoint p) {
-    if (!window || !view) return;
-    gDragTouch = [[AFUITouch alloc] init];
-    gDragTouch.afPhase = UITouchPhaseBegan;
-    gDragTouch.afLocation = p;
-    gDragTouch.afWindow = window;
-    gDragTouch.afView = view;
-    gDragTouch.afTimestamp = CACurrentMediaTime();
-    gDragView = view;
-    gDragPos = p;
-    gDragActive = true;
-    [view touchesBegan:[NSSet setWithObject:gDragTouch] withEvent:nil];
-}
-
-static void DragTouchMove(CGPoint p) {
-    if (!gDragActive || !gDragTouch || !gDragView) return;
-    gDragTouch.afPhase = UITouchPhaseMoved;
-    gDragTouch.afLocation = p;
-    gDragTouch.afTimestamp = CACurrentMediaTime();
-    gDragPos = p;
-    [gDragView touchesMoved:[NSSet setWithObject:gDragTouch] withEvent:nil];
-}
-
-static void DragTouchEnd(void) {
-    if (!gDragActive || !gDragTouch || !gDragView) { gDragActive = false; gDragTouch = nil; return; }
-    gDragTouch.afPhase = UITouchPhaseEnded;
-    gDragTouch.afTimestamp = CACurrentMediaTime();
-    [gDragView touchesEnded:[NSSet setWithObject:gDragTouch] withEvent:nil];
-    gDragTouch = nil;
-    gDragActive = false;
-}
 
 void AimbotRun() {
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
@@ -955,7 +911,6 @@ void AimbotRun() {
     Vector2 vecScreenCenter(screenCenter.x, screenCenter.y);
     static Quaternion afSavedRot;
     static bool afSavedValid = false;
-    static int afHoldFrames = 0;
 
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
@@ -969,13 +924,11 @@ void AimbotRun() {
     if (!LocalPlayer || !Camera) {
         targetEnemy = nullptr;
         ClearBoneHistory();
-        DragTouchEnd();
         return;
     }
 
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
-    if (currentPlayers.empty()) { targetEnemy = nullptr; g_wallCheckStates.clear(); DragTouchEnd(); return; }
-    PruneWallCheckStates(currentPlayers);
+    if (currentPlayers.empty()) { targetEnemy = nullptr; return; }
 
     float closestDistance = FLT_MAX;
     void* closestEnemy = nullptr;
@@ -983,12 +936,12 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(targetEnemy) + Vector3(0, 0.06f, 0)) :
-                            (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
-                                              (GetHeadPosition(targetEnemy) - Vector3(0, 0.35f, 0)); // Chest (not hip)
-        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetEnemy, targetPos)) {
+        if (LockVisibleOnly && !IsVisible(targetEnemy)) {
             targetEnemy = nullptr;
         } else {
+            Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
+                                 (AimTarget == 1) ? (GetHeadPosition(targetEnemy) - Vector3(0, 0.15f, 0)) :
+                                                    GetHipPosition(targetEnemy);
             bool onScreen = false;
             ImVec2 screenPos = world2screen_c(targetPos, onScreen);
             Vector2 vecScreenPos(screenPos.x, screenPos.y);
@@ -1006,11 +959,12 @@ void AimbotRun() {
 
     for (void* enemy : currentPlayers) {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
+        if (LockVisibleOnly && !IsVisible(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
-        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(enemy) + Vector3(0, 0.06f, 0)) :
+        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
                              (AimTarget == 1) ? (GetHeadPosition(enemy) - Vector3(0, 0.15f, 0)) :
-                                                (GetHeadPosition(enemy) - Vector3(0, 0.35f, 0));
+                                                GetHipPosition(enemy);
 
         bool onScreen = false;
         ImVec2 screenPos = world2screen_c(targetPos, onScreen);
@@ -1019,7 +973,6 @@ void AimbotRun() {
         Vector2 vecScreenPos(screenPos.x, screenPos.y);
         float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
         if (dist2D > AimbotFOV) continue;
-        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, enemy, targetPos)) continue;
 
         float dist = (AimMode == 0) ?
             Vector3::Distance(targetPos, CameraMain(LocalPlayer)) :
@@ -1033,51 +986,19 @@ void AimbotRun() {
 
     if (closestEnemy) {
         targetEnemy = closestEnemy;
-        Vector3 targetPos = (AimTarget == 0) ? (GetHeadPosition(closestEnemy) + Vector3(0, 0.06f, 0)) :
+        Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(closestEnemy) :
                              (AimTarget == 1) ? (GetHeadPosition(closestEnemy) - Vector3(0, 0.15f, 0)) :
-                                                (GetHeadPosition(closestEnemy) - Vector3(0, 0.35f, 0));
+                                                GetHipPosition(closestEnemy);
 
-        // Bullets spawn at the weapon muzzle (right hand on the gun), not at the
-        // camera (high -> belly hits) or the body centerline (right + low -> right
-        // shoulder). Verified against game code: m_CurrentAimRotation is the fire
-        // direction; the remaining error was purely the spawn-point offset.
-        Vector3 gunOrigin = GetRightHandPosition(LocalPlayer);
-        Vector3 localFeet = GetPlayerLocation(LocalPlayer);
-        if (gunOrigin == Vector3::Zero() || !std::isfinite(gunOrigin.x) || !std::isfinite(gunOrigin.y) || !std::isfinite(gunOrigin.z) ||
-            Vector3::Distance(gunOrigin, localFeet) > 3.0f) {
-            Vector3 aimStart = OB56::call<Vector3>(Offsets::AimStartPosition, LocalPlayer);
-            Vector3 headLocal = GetHeadPosition(LocalPlayer);
-            if (std::isfinite(aimStart.y) && aimStart.y > 0.1f && headLocal != Vector3::Zero())
-                gunOrigin = Vector3(headLocal.x, aimStart.y, headLocal.z);
-            else if (headLocal != Vector3::Zero())
-                gunOrigin = headLocal - Vector3(0, 0.18f, 0);
-            else
-                gunOrigin = localFeet + Vector3(0, 1.4f, 0);
-        }
-        // Empirical compensation: the bullet spawn point differs from our assumed
-        // origin, so impacts land a fixed distance right/below of the aim point.
-        // Shift the aim point by -error (camera-space right/up) so the bullet
-        // lands exactly on the bone. Tunable live via the Aim Off X/Y sliders.
-        Vector3 aimPoint = targetPos;
-        if (AimOffX != 0.0f || AimOffY != 0.0f) {
-            Vector3 cdir = targetPos - gunOrigin;
-            if (Vector3::Magnitude(cdir) > 0.01f) {
-                Vector3 cright = Vector3::Normalized(Vector3::Cross(Vector3::Up(), cdir));
-                Vector3 cup = Vector3::Normalized(Vector3::Cross(cdir, cright));
-                aimPoint = targetPos + cright * AimOffX + cup * AimOffY;
-            }
-        }
-        Quaternion aimRot = GetRotationToLocation(aimPoint, 0.0f, gunOrigin);
+        Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, CameraMain(LocalPlayer));
         Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation,LocalPlayer);
         Quaternion finalRot = Quaternion::Lerp(currentRot, aimRot, AimSpeed);
 
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
-        if (SilentAim) {
-            if (firing) afHoldFrames = 3;
-            else if (afHoldFrames > 0) afHoldFrames--;
-            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
+        if (Aimbot && SilentAim) {
+            bool silentActive = firing && (AimWhen != 2 || scoped);
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                 set_aim(LocalPlayer, finalRot);
@@ -1088,45 +1009,6 @@ void AimbotRun() {
         } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
             set_aim(LocalPlayer, finalRot);
             afSavedValid = false;
-        }
-
-        // Screen-space steering (external-aimbot style): instead of only
-        // writing the aim rotation, drag the camera toward the target's
-        // screen position with a smoothed, per-frame clamped step.
-        bool steerActive = Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped));
-        if (steerActive) {
-            bool steerOnScreen = false;
-            ImVec2 steerScreen = world2screen_c(targetPos, steerOnScreen);
-            float errX = steerScreen.x - screenCenter.x;
-            float errY = steerScreen.y - screenCenter.y;
-            float errR = sqrtf(errX * errX + errY * errY);
-            if (steerOnScreen && errR <= AimbotFOV && errR > 1.0f) {
-                const float kSmooth = 6.0f;   // higher = slower/smoother step
-                const float kMaxStep = 18.0f; // clamp per-frame drag delta (points)
-                float stepX = errX / kSmooth;
-                float stepY = errY / kSmooth;
-                float mag = sqrtf(stepX * stepX + stepY * stepY);
-                if (mag > kMaxStep && mag > 0.0001f) {
-                    float sc = kMaxStep / mag;
-                    stepX *= sc;
-                    stepY *= sc;
-                }
-                UIWindow *dragWin = [UIApplication sharedApplication].keyWindow;
-                UIView *dragView = AFFindGameView(dragWin);
-                CGPoint anchor = CGPointMake(screenWidth * 0.65f, screenHeight * 0.35f);
-                if (!gDragActive) DragTouchBegin(dragWin, dragView, anchor);
-                float nx = gDragPos.x + stepX;
-                float ny = gDragPos.y + stepY;
-                if (std::abs(nx - anchor.x) > 80.0 || std::abs(ny - anchor.y) > 80.0) {
-                    // drift limit reached: restart the drag from the anchor
-                    DragTouchEnd();
-                    DragTouchBegin(dragWin, dragView, anchor);
-                } else {
-                    DragTouchMove(CGPointMake(nx, ny));
-                }
-            }
-        } else {
-            DragTouchEnd();
         }
 
         if (AutoFire) {
@@ -1154,7 +1036,6 @@ void AimbotRun() {
         }
     } else {
         targetEnemy = nullptr;
-        DragTouchEnd();
         if (afSavedValid && LocalPlayer) {
             set_aim(LocalPlayer, afSavedRot);
             afSavedValid = false;

@@ -330,8 +330,6 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
         @(oxorany("AimWhen")): @(AimWhen),
         @(oxorany("AimMode")): @(AimMode),
         @(oxorany("AimTarget")): @(AimTarget),
-        @(oxorany("AimOffX")): @(AimOffX),
-        @(oxorany("AimOffY")): @(AimOffY),
         @(oxorany("menuAlpha")): @(menuAlpha),
         @(oxorany("selectedColorIndex")): @(selectedColorIndex)
     };
@@ -419,8 +417,6 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     AimWhen = [dict[@(oxorany("AimWhen"))] intValue];
     AimMode = [dict[@(oxorany("AimMode"))] intValue];
     AimTarget = [dict[@(oxorany("AimTarget"))] intValue];
-    if (dict[@(oxorany("AimOffX"))]) AimOffX = [dict[@(oxorany("AimOffX"))] floatValue];
-    if (dict[@(oxorany("AimOffY"))]) AimOffY = [dict[@(oxorany("AimOffY"))] floatValue];
 
     menuAlpha = [dict[@(oxorany("menuAlpha"))] floatValue];
     selectedColorIndex = [dict[@(oxorany("selectedColorIndex"))] intValue];
@@ -484,8 +480,6 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     AimWhen = 1;
     AimMode = 1;
     AimTarget = 0;
-    AimOffX = -0.25f;
-    AimOffY = 0.35f;
 
     selectedColorIndex = 0;
     strongColor = [UIColor colorWithRed:0.8 green:0.5 blue:1.0 alpha:1.0];
@@ -1835,9 +1829,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
     } sliders[] = {
         { ENCRYPT_NS("FOV"), &AimbotFOV, 1.0f, 360.0f },
         // { ENCRYPT_NS("Max Distance"), &AimDis, 1.0f, 500.0f },
-        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f },
-        { ENCRYPT_NS("Aim Off X"), &AimOffX, -0.5f, 0.5f },
-        { ENCRYPT_NS("Aim Off Y"), &AimOffY, -0.5f, 0.5f }
+        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f }
     };
 
     for (int i = 0; i < sizeof(sliders) / sizeof(sliders[0]); i++) {
