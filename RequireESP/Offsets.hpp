@@ -29,6 +29,7 @@ struct Offsets {
     static constexpr uintptr_t CurrentMatch = 0x5DB7F50;
     static constexpr uintptr_t GetRotation = 0x8DAA22C;
     static constexpr uintptr_t GetAimRotation = 0x5B09A1C;
+    static constexpr uintptr_t AimStartPosition = 0x5B8F52C; // Player.get_AimStartPostion() (game's own aim/bullet origin)
     static constexpr uintptr_t get_IsSighting = 0x5B0F4BC;
     static constexpr uintptr_t get_IsFiring = 0x5B05490;
     static constexpr uintptr_t WorldToScreenPoint = 0x8D43DC4;

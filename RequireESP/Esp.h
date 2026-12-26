@@ -991,9 +991,11 @@ void AimbotRun() {
                              (AimTarget == 1) ? (GetHeadPosition(closestEnemy) - Vector3(0, 0.15f, 0)) :
                                                 (GetHeadPosition(closestEnemy) - Vector3(0, 0.35f, 0));
 
-        // Aim from the gun line (just below own head), NOT from the camera pivot:
-        // the camera sits high/behind the player, which pitched shots down into the belly.
-        Vector3 gunOrigin = GetHeadPosition(LocalPlayer) - Vector3(0, 0.18f, 0);
+        // Aim from the game's own aim origin (AimStartPosition: entity position + gun offset),
+        // NOT from the camera pivot (high/behind -> pitched shots down into the belly).
+        Vector3 gunOrigin = OB56::call<Vector3>(Offsets::AimStartPosition, LocalPlayer);
+        if (gunOrigin == Vector3::Zero() || !std::isfinite(gunOrigin.x) || !std::isfinite(gunOrigin.y) || !std::isfinite(gunOrigin.z))
+            gunOrigin = GetHeadPosition(LocalPlayer) - Vector3(0, 0.18f, 0);
         if (gunOrigin == Vector3::Zero() || !std::isfinite(gunOrigin.x) || !std::isfinite(gunOrigin.y) || !std::isfinite(gunOrigin.z))
             gunOrigin = GetPlayerLocation(LocalPlayer) + Vector3(0, 1.4f, 0);
         Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, gunOrigin);
