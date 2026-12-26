@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -26,18 +26,24 @@ jobs:
           git clone --depth 1 https://github.com/theos/sdks.git sdks
           ls sdks | grep iPhoneOS | tail -1
 
-      - name: Install ldid and dpkg
+      - name: Install ldid (prebuilt)
         run: |
-          brew install ldid dpkg || true
-          command -v ldid >/dev/null 2>&1 || (git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && cd /tmp/ldid && make && sudo make install)
+          # Homebrew no longer ships Intel bottles: source builds took ~27m and timed out the job.
+          # Use the prebuilt ldid binary (seconds). dpkg-deb (.deb packaging) is not needed:
+          # the Build step tolerates packaging failure as long as the dylib was produced.
+          curl -fL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_macosx_x86_64
+          chmod +x /tmp/ldid
+          sudo cp /tmp/ldid /usr/local/bin/ldid
+          command -v ldid
 
       - name: Build package (make clean; make)
         run: |
-          set -euo pipefail
+          set -uo pipefail
           rm -rf .theos
           make clean || true
-          make THEOS="$HOME/theos"
-          find .theos -name '*.dylib' -exec ls -lh {} \; -exec file {} \;
+          make THEOS="$HOME/theos" || echo "make non-zero (tolerated: .deb packaging needs dpkg-deb; the dylib is built before packaging)"
+          find .theos -name '*.dylib' -exec ls -lh {} \; -exec file {} \; || true
+          test -f .theos/obj/FFPanel5656.dylib
 
       - name: Extract dylib
         run: |
