@@ -1829,11 +1829,7 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
     } sliders[] = {
         { ENCRYPT_NS("FOV"), &AimbotFOV, 1.0f, 360.0f },
         // { ENCRYPT_NS("Max Distance"), &AimDis, 1.0f, 500.0f },
-        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f },
-        { ENCRYPT_NS("Auto Fire Delay"), &AutoFireDelay, 0.0f, 300.0f },
-        { ENCRYPT_NS("Fire Button X"), &AutoFirePosX, 50.0f, 95.0f },
-        { ENCRYPT_NS("Fire Button Y"), &AutoFirePosY, 40.0f, 85.0f },
-        { ENCRYPT_NS("Auto Fire Radius"), &AutoFireRadius, 10.0f, 200.0f }
+        { ENCRYPT_NS("Aim Speed"), &AimSpeed, 0.05f, 1.0f }
     };
 
     for (int i = 0; i < sizeof(sliders) / sizeof(sliders[0]); i++) {
