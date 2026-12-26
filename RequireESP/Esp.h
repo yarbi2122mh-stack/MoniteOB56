@@ -817,7 +817,7 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        if ((OnlyVisibleEnemies || LockVisibleOnly) && (!IsVisible(targetEnemy) || IsBlockedByWall(LocalPlayer, GetHeadPosition(targetEnemy)))) {
+        if ((OnlyVisibleEnemies && !IsVisible(targetEnemy)) || (LockVisibleOnly && IsBlockedByWall(LocalPlayer, GetHeadPosition(targetEnemy)))) {
             targetEnemy = nullptr;
         } else {
             Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
@@ -840,7 +840,7 @@ void AimbotRun() {
 
     for (void* enemy : currentPlayers) {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
-        if ((OnlyVisibleEnemies || LockVisibleOnly) && !IsVisible(enemy)) continue;
+        if (OnlyVisibleEnemies && !IsVisible(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
         Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
@@ -854,7 +854,7 @@ void AimbotRun() {
         Vector2 vecScreenPos(screenPos.x, screenPos.y);
         float dist2D = Vector2::Distance(vecScreenCenter, vecScreenPos);
         if (dist2D > AimbotFOV) continue;
-        if ((OnlyVisibleEnemies || LockVisibleOnly) && IsBlockedByWall(LocalPlayer, targetPos)) continue;
+        if (LockVisibleOnly && IsBlockedByWall(LocalPlayer, targetPos)) continue;
 
         float dist = (AimMode == 0) ?
             Vector3::Distance(targetPos, CameraMain(LocalPlayer)) :
