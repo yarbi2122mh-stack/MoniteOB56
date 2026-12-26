@@ -386,10 +386,17 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     Aimbot = [dict[@(oxorany("Aimbot"))] boolValue];
     SilentAim = [dict[@(oxorany("SilentAim"))] boolValue];
     AutoFire = [dict[@(oxorany("AutoFire"))] boolValue];
+    BOOL afKeysMissing = !dict[@(oxorany("AutoFireDelay"))] || !dict[@(oxorany("AutoFirePosX"))] || !dict[@(oxorany("AutoFirePosY"))] || !dict[@(oxorany("AutoFireRadius"))];
     AutoFireDelay = [dict[@(oxorany("AutoFireDelay"))] floatValue];
     AutoFirePosX = [dict[@(oxorany("AutoFirePosX"))] floatValue];
     AutoFirePosY = [dict[@(oxorany("AutoFirePosY"))] floatValue];
     AutoFireRadius = [dict[@(oxorany("AutoFireRadius"))] floatValue];
+    if (afKeysMissing || AutoFirePosX < 50 || AutoFirePosX > 95 || AutoFirePosY < 40 || AutoFirePosY > 85 || AutoFireRadius < 10 || AutoFireRadius > 200) {
+        AutoFireDelay = 80.0f;
+        AutoFirePosX = 82.0f;
+        AutoFirePosY = 62.0f;
+        AutoFireRadius = 60.0f;
+    }
     IgnoreBots = [dict[@(oxorany("IgnoreBots"))] boolValue];
     IgnoreKnocked = [dict[@(oxorany("IgnoreKnocked"))] boolValue];
     OnlyVisibleEnemies = [dict[@(oxorany("OnlyVisibleEnemies"))] boolValue];
