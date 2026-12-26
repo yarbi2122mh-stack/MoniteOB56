@@ -545,6 +545,9 @@ void DrawEsp() {
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
     if (currentPlayers.empty()) { targetEnemy = nullptr; return; }
 
+    void* dbgNearest = nullptr;
+    float dbgNearestDist = FLT_MAX;
+
     for (void* player : currentPlayers) {
         if (!player || !get_main() || IsTeammate(player)) continue;
 
@@ -556,6 +559,13 @@ void DrawEsp() {
         ImVec2 headScreen = world2screen_c(headPos3D, onScreenHead);
         ImVec2 footScreen = world2screen_c(footPos3D, onScreenFoot);
         if (!onScreenHead || !onScreenFoot) continue;
+
+        {
+            float dbgDx = headScreen.x - screenCenter.x;
+            float dbgDy = headScreen.y - screenCenter.y;
+            float dbgD2 = ImSqrt(dbgDx * dbgDx + dbgDy * dbgDy);
+            if (dbgD2 < dbgNearestDist) { dbgNearestDist = dbgD2; dbgNearest = player; }
+        }
 
         float boxHeight = fabs(headScreen.y - footScreen.y);
         float boxWidth = boxHeight * 0.6f;
@@ -726,6 +736,16 @@ void DrawEsp() {
                 drawList->AddLine(screenRightAnkle, screenRightToe, skeletonColor, 1.8f);
             }
         }
+    }
+
+    if (dbgNearest) {
+        bool dbgVis = IsVisible(dbgNearest);
+        bool dbgBlocked = IsBlockedByWall(LocalPlayer, GetHeadPosition(dbgNearest));
+        char dbgBuf[220];
+        snprintf(dbgBuf, sizeof(dbgBuf), "DBG lockVis=%d onlyVis=%d vis=%d rayBlocked=%d target=%d nearestD=%.0f",
+                 LockVisibleOnly ? 1 : 0, OnlyVisibleEnemies ? 1 : 0, dbgVis ? 1 : 0, dbgBlocked ? 1 : 0,
+                 (targetEnemy == dbgNearest) ? 1 : 0, dbgNearestDist);
+        drawList->AddText(ImVec2(16, 70), ImColor(255, 255, 0), dbgBuf);
     }
 }
 
