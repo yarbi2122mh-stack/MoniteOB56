@@ -55,6 +55,13 @@ extern bool ESPSkeleton;
 
 extern bool enableESP;
 
+extern bool SilentAim;
+extern bool AutoFire;
+extern float AutoFireDelay;
+extern float AutoFirePosX;
+extern float AutoFirePosY;
+extern float AutoFireRadius;
+
 extern bool forceHighFPS;
 extern bool resetguest;
 
@@ -67,6 +74,7 @@ extern ImFont* g_espFont;
 extern bool IgnoreBots; 
 extern bool IgnoreKnocked; 
 extern bool OnlyVisibleEnemies;
+extern bool LockVisibleOnly;
 extern bool norecoil;
 extern bool LimitToFOV;
 extern float AimSpeed;

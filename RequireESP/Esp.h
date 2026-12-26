@@ -93,11 +93,18 @@ bool IgnoreBots = false;   // Pode ser ligado/desligado pelo menu
 int AimMode = 1;           // 0 = Mais próximo do jogador | 1 = Mais próximo do centro da mira
 bool IgnoreKnocked = false; // Ignora inimigos derrubados (knocked)
 bool OnlyVisibleEnemies = false;
+bool LockVisibleOnly = true;
 int AimTarget = 0;
 bool ESPSkeleton = false;
+bool SilentAim = false;
 bool LimitToFOV = false;
 bool enableESP = false;
 float AimSpeed = 1.0f; // Valor entre 0.0f e 1.0f — 1.0 mira instantaneamente, 0.1 é bem lento
+bool AutoFire = false;
+float AutoFireDelay = 80.0f;
+float AutoFirePosX = 82.0f;
+float AutoFirePosY = 62.0f;
+float AutoFireRadius = 60.0f;
 float colorVisible[4]   = { 0.8f, 0.498f, 1.0f, 1.0f };  // Roxo claro
 float colorInvisible[4] = { 0.8f, 0.498f, 1.0f, 1.0f };  // Mesmo roxo claro
 
@@ -712,6 +719,59 @@ void DrawEsp() {
     }
 }
 
+@interface AFUITouch : UITouch
+@property (nonatomic) UITouchPhase afPhase;
+@property (nonatomic) CGPoint afLocation;
+@property (nonatomic, weak) UIWindow *afWindow;
+@property (nonatomic, weak) UIView *afView;
+@property (nonatomic) NSTimeInterval afTimestamp;
+@end
+
+@implementation AFUITouch
+- (UITouchPhase)phase { return self.afPhase; }
+- (NSTimeInterval)timestamp { return self.afTimestamp; }
+- (CGPoint)locationInWindow:(UIView *)view { return self.afLocation; }
+- (CGPoint)locationInView:(UIView *)view { return [view convertPoint:self.afLocation fromView:nil]; }
+- (UIWindow *)window { return self.afWindow; }
+- (UIView *)view { return self.afView; }
+- (NSUInteger)tapCount { return 1; }
+- (CGFloat)majorRadius { return 18; }
+- (CGFloat)majorRadiusTolerance { return 18; }
+- (CGFloat)minorRadius { return 18; }
+@end
+
+static UIView *AFFindGameView(UIWindow *window) {
+    if (!window) return nil;
+    UIView *fallbackMTK = nil;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithArray:window.subviews];
+    while (stack.count > 0) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (v != renderView) {
+            NSString *cn = NSStringFromClass([v class]);
+            if ([cn containsString:@"Unity"]) return v;
+            if ([v isKindOfClass:[MTKView class]] && !fallbackMTK) fallbackMTK = v;
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return fallbackMTK ?: window;
+}
+
+static void AFDispatchTouch(UIView *targetView, UIWindow *window, CGPoint windowPoint, UITouchPhase phase) {
+    AFUITouch *touch = [[AFUITouch alloc] init];
+    touch.afPhase = phase;
+    touch.afLocation = windowPoint;
+    touch.afWindow = window;
+    touch.afView = targetView;
+    touch.afTimestamp = CACurrentMediaTime();
+    NSSet *set = [NSSet setWithObject:touch];
+    if (phase == UITouchPhaseBegan) {
+        [targetView touchesBegan:set withEvent:nil];
+    } else if (phase == UITouchPhaseEnded) {
+        [targetView touchesEnded:set withEvent:nil];
+    }
+}
+
 void AimbotRun() {
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 
@@ -719,6 +779,9 @@ void AimbotRun() {
     CGFloat screenHeight = [UIScreen mainScreen].bounds.size.height;
     ImVec2 screenCenter(screenWidth / 2.0f, screenHeight / 2.0f);
     Vector2 vecScreenCenter(screenCenter.x, screenCenter.y);
+    static Quaternion afSavedRot;
+    static bool afSavedValid = false;
+    static int afHoldFrames = 0;
 
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
@@ -744,7 +807,7 @@ void AimbotRun() {
 
     if (targetEnemy && std::find(currentPlayers.begin(),currentPlayers.end(),targetEnemy)==currentPlayers.end()) targetEnemy=nullptr;
     if (targetEnemy && !ShouldIgnoreEnemy(targetEnemy) && !IsTeammate(targetEnemy)) {
-        if (OnlyVisibleEnemies && !IsVisible(targetEnemy)) {
+        if ((OnlyVisibleEnemies || LockVisibleOnly) && !IsVisible(targetEnemy)) {
             targetEnemy = nullptr;
         } else {
             Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(targetEnemy) :
@@ -767,7 +830,7 @@ void AimbotRun() {
 
     for (void* enemy : currentPlayers) {
         if (!enemy || IsTeammate(enemy) || ShouldIgnoreEnemy(enemy)) continue;
-        if (OnlyVisibleEnemies && !IsVisible(enemy)) continue;
+        if ((OnlyVisibleEnemies || LockVisibleOnly) && !IsVisible(enemy)) continue;
         if (!IsTargetInPlayerView(LocalPlayer, enemy)) continue;
 
         Vector3 targetPos = (AimTarget == 0) ? GetHeadPosition(enemy) :
@@ -805,11 +868,51 @@ void AimbotRun() {
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
-        if (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped)) {
+        if (SilentAim) {
+            if (firing) afHoldFrames = 3;
+            else if (afHoldFrames > 0) afHoldFrames--;
+            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
+            if (silentActive) {
+                if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
+                set_aim(LocalPlayer, finalRot);
+            } else if (afSavedValid) {
+                set_aim(LocalPlayer, afSavedRot);
+                afSavedValid = false;
+            }
+        } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
             set_aim(LocalPlayer, finalRot);
+            afSavedValid = false;
+        }
+
+        if (AutoFire) {
+            bool afOnScreen = false;
+            ImVec2 afScreenPos = world2screen_c(targetPos, afOnScreen);
+            float afDist2D = Vector2::Distance(vecScreenCenter, Vector2(afScreenPos.x, afScreenPos.y));
+            bool afReady = afOnScreen && afDist2D <= AutoFireRadius && IsVisible(closestEnemy) && (AimWhen != 2 || scoped);
+            static void *afTarget = nullptr;
+            static CFTimeInterval afLockTime = 0;
+            static CFTimeInterval afLastFire = 0;
+            CFTimeInterval afNow = CACurrentMediaTime();
+            if (afTarget != closestEnemy) { afTarget = closestEnemy; afLockTime = afNow; }
+            if (afReady && (afNow - afLockTime) >= (AutoFireDelay / 1000.0) && (afNow - afLastFire) >= 0.18) {
+                afLastFire = afNow;
+                UIWindow *afWindow = [UIApplication sharedApplication].keyWindow;
+                UIView *afGameView = AFFindGameView(afWindow);
+                if (afWindow && afGameView) {
+                    CGPoint afPoint = CGPointMake(screenWidth * AutoFirePosX / 100.0f, screenHeight * AutoFirePosY / 100.0f);
+                    AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseBegan);
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.07 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        AFDispatchTouch(afGameView, afWindow, afPoint, UITouchPhaseEnded);
+                    });
+                }
+            }
         }
     } else {
         targetEnemy = nullptr;
+        if (afSavedValid && LocalPlayer) {
+            set_aim(LocalPlayer, afSavedRot);
+            afSavedValid = false;
+        }
     }
 }
 

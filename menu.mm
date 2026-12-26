@@ -306,9 +306,16 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
         @(oxorany("ESPSkeleton")): @(ESPSkeleton),
         @(oxorany("StreamerMode")): @(StreamerMode),
         @(oxorany("Aimbot")): @(Aimbot),
+        @(oxorany("SilentAim")): @(SilentAim),
+        @(oxorany("AutoFire")): @(AutoFire),
+        @(oxorany("AutoFireDelay")): @(AutoFireDelay),
+        @(oxorany("AutoFirePosX")): @(AutoFirePosX),
+        @(oxorany("AutoFirePosY")): @(AutoFirePosY),
+        @(oxorany("AutoFireRadius")): @(AutoFireRadius),
         @(oxorany("IgnoreBots")): @(IgnoreBots),
         @(oxorany("IgnoreKnocked")): @(IgnoreKnocked),
         @(oxorany("OnlyVisibleEnemies")): @(OnlyVisibleEnemies),
+        @(oxorany("LockVisibleOnly")): @(LockVisibleOnly),
         @(oxorany("norecoil")): @(norecoil),
         @(oxorany("forceHighFPS")): @(forceHighFPS),
         @(oxorany("resetguest")): @(resetguest),
@@ -378,9 +385,23 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     ESPSkeleton = [dict[@(oxorany("ESPSkeleton"))] boolValue];
     StreamerMode = [dict[@(oxorany("StreamerMode"))] boolValue];
     Aimbot = [dict[@(oxorany("Aimbot"))] boolValue];
+    SilentAim = [dict[@(oxorany("SilentAim"))] boolValue];
+    AutoFire = [dict[@(oxorany("AutoFire"))] boolValue];
+    BOOL afKeysMissing = !dict[@(oxorany("AutoFireDelay"))] || !dict[@(oxorany("AutoFirePosX"))] || !dict[@(oxorany("AutoFirePosY"))] || !dict[@(oxorany("AutoFireRadius"))];
+    AutoFireDelay = [dict[@(oxorany("AutoFireDelay"))] floatValue];
+    AutoFirePosX = [dict[@(oxorany("AutoFirePosX"))] floatValue];
+    AutoFirePosY = [dict[@(oxorany("AutoFirePosY"))] floatValue];
+    AutoFireRadius = [dict[@(oxorany("AutoFireRadius"))] floatValue];
+    if (afKeysMissing || AutoFirePosX < 50 || AutoFirePosX > 95 || AutoFirePosY < 40 || AutoFirePosY > 85 || AutoFireRadius < 10 || AutoFireRadius > 200) {
+        AutoFireDelay = 80.0f;
+        AutoFirePosX = 82.0f;
+        AutoFirePosY = 62.0f;
+        AutoFireRadius = 60.0f;
+    }
     IgnoreBots = [dict[@(oxorany("IgnoreBots"))] boolValue];
     IgnoreKnocked = [dict[@(oxorany("IgnoreKnocked"))] boolValue];
     OnlyVisibleEnemies = [dict[@(oxorany("OnlyVisibleEnemies"))] boolValue];
+    if (dict[@(oxorany("LockVisibleOnly"))]) LockVisibleOnly = [dict[@(oxorany("LockVisibleOnly"))] boolValue];
     norecoil = [dict[@(oxorany("norecoil"))] boolValue];
     forceHighFPS = [dict[@(oxorany("forceHighFPS"))] boolValue];
     resetguest = [dict[@(oxorany("resetguest"))] boolValue];
@@ -435,9 +456,16 @@ NSData *aesDecrypt(NSData *data, NSData *key, NSData *iv) {
     Fov = false;
 
     Aimbot = false;
+    SilentAim = false;
+    AutoFire = false;
+    AutoFireDelay = 80.0f;
+    AutoFirePosX = 82.0f;
+    AutoFirePosY = 62.0f;
+    AutoFireRadius = 60.0f;
     IgnoreBots = false;
     IgnoreKnocked = false;
     OnlyVisibleEnemies = false;
+    LockVisibleOnly = true;
 
     norecoil = false;
     forceHighFPS = false;
@@ -1728,10 +1756,13 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
         BOOL *ref;
     } checkboxSettings[] = {
         { ENCRYPT_NS("Aimbot"), &Aimbot },
+        { ENCRYPT_NS("Auto Fire"), &AutoFire },
+        { ENCRYPT_NS("Silent Aim"), &SilentAim },
         { ENCRYPT_NS("Show FOV Circle"), &Fov },
         { ENCRYPT_NS("Ignore Bots"), &IgnoreBots },
         { ENCRYPT_NS("Ignore Knocked"), &IgnoreKnocked },
-        { ENCRYPT_NS("Only Visible"), &OnlyVisibleEnemies }
+        { ENCRYPT_NS("Only Visible"), &OnlyVisibleEnemies },
+        { ENCRYPT_NS("Skip Behind Walls"), &LockVisibleOnly }
     };
 
     for (int i = 0; i < sizeof(checkboxSettings) / sizeof(checkboxSettings[0]); i++) {
