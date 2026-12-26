@@ -434,14 +434,18 @@ bool IsBlockedByWall(void* localPlayer, Vector3 targetPos) {
     Vector3 origin = GetHeadPosition(localPlayer);
     float dist = Vector3::Distance(origin, targetPos);
     g_dbgHitDist = -1.0f;
-    if (dist < 1.0f) return false;
+    if (dist < 1.5f) return false;
     Vector3 dir = Vector3::Normalized(targetPos - origin);
+    // Offset origin 1.5m forward to avoid hitting own collider
+    Vector3 start = origin + dir * 1.5f;
+    float newDist = Vector3::Distance(start, targetPos);
+    Vector3 newDir = Vector3::Normalized(targetPos - start);
     uint8_t hitBuf[128] = {};
-    bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHit, origin, dir, hitBuf, dist, -1);
+    bool hit = OB56::call<bool>(Offsets::PhysicsRaycastHit, start, newDir, hitBuf, newDist, -1);
     if (!hit) return false;
     float hitDist = *reinterpret_cast<float *>(hitBuf + 28); // RaycastHit.m_Distance @28
     g_dbgHitDist = hitDist;
-    return hitDist > 0.8f && hitDist < dist - 0.5f;
+    return hitDist > 0.8f && hitDist < newDist - 0.5f;
 }
 
 bool IsWithinFOV(float x, float y, float centerX, float centerY, float fovRadius) {
