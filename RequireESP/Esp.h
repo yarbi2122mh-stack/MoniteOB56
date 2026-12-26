@@ -991,18 +991,23 @@ void AimbotRun() {
                              (AimTarget == 1) ? (GetHeadPosition(closestEnemy) - Vector3(0, 0.15f, 0)) :
                                                 (GetHeadPosition(closestEnemy) - Vector3(0, 0.35f, 0));
 
-        // Aim from the game's own aim height (AimStartPosition.y adapts to gun pose:
-        // hip-fire low, sighting raised) but on the body CENTERLINE (own head x/z):
-        // AimStartPosition x/z carries the gun's side offset, which shifted shots sideways.
-        Vector3 aimStart = OB56::call<Vector3>(Offsets::AimStartPosition, LocalPlayer);
-        Vector3 headLocal = GetHeadPosition(LocalPlayer);
-        Vector3 gunOrigin;
-        if (std::isfinite(aimStart.y) && aimStart.y > 0.1f && headLocal != Vector3::Zero())
-            gunOrigin = Vector3(headLocal.x, aimStart.y, headLocal.z);
-        else if (headLocal != Vector3::Zero())
-            gunOrigin = headLocal - Vector3(0, 0.18f, 0);
-        else
-            gunOrigin = GetPlayerLocation(LocalPlayer) + Vector3(0, 1.4f, 0);
+        // Bullets spawn at the weapon muzzle (right hand on the gun), not at the
+        // camera (high -> belly hits) or the body centerline (right + low -> right
+        // shoulder). Verified against game code: m_CurrentAimRotation is the fire
+        // direction; the remaining error was purely the spawn-point offset.
+        Vector3 gunOrigin = GetRightHandPosition(LocalPlayer);
+        Vector3 localFeet = GetPlayerLocation(LocalPlayer);
+        if (gunOrigin == Vector3::Zero() || !std::isfinite(gunOrigin.x) || !std::isfinite(gunOrigin.y) || !std::isfinite(gunOrigin.z) ||
+            Vector3::Distance(gunOrigin, localFeet) > 3.0f) {
+            Vector3 aimStart = OB56::call<Vector3>(Offsets::AimStartPosition, LocalPlayer);
+            Vector3 headLocal = GetHeadPosition(LocalPlayer);
+            if (std::isfinite(aimStart.y) && aimStart.y > 0.1f && headLocal != Vector3::Zero())
+                gunOrigin = Vector3(headLocal.x, aimStart.y, headLocal.z);
+            else if (headLocal != Vector3::Zero())
+                gunOrigin = headLocal - Vector3(0, 0.18f, 0);
+            else
+                gunOrigin = localFeet + Vector3(0, 1.4f, 0);
+        }
         Quaternion aimRot = GetRotationToLocation(targetPos, 0.0f, gunOrigin);
         Quaternion currentRot = OB56::call<Quaternion>(Offsets::GetAimRotation,LocalPlayer);
         Quaternion finalRot = Quaternion::Lerp(currentRot, aimRot, AimSpeed);
