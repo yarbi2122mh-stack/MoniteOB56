@@ -8,9 +8,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <mach/message.h>
 #include <mach/vm_map.h>
 #include <mach/vm_region.h>
 #include <mach-o/dyld.h>
+#include <mach-o/dyld_images.h>
 #include <mach-o/loader.h>
 #include <os/lock.h>
 #include <stdarg.h>
@@ -46,6 +48,15 @@ uint8_t *g_sysctlScratch = nullptr;
 uint32_t g_hiddenIndex = UINT32_MAX;
 uintptr_t g_selfStart = 0;
 uintptr_t g_selfEnd = 0;
+uint8_t g_selfUUID[16] = {};
+bool g_hasSelfUUID = false;
+struct dyld_all_image_infos *g_allImageInfos = nullptr;
+bool g_infosSanitized = false;
+char g_envBuffer[4096];
+mach_msg_id_t g_migVmRead = 0, g_migVmReadOverwrite = 0, g_migVmRegion64 = 0;
+thread_local int t_migCapture = 0;
+thread_local vm_address_t t_reqAddress = 0;
+thread_local vm_address_t t_reqDest = 0;
 
 // Original implementations, captured before any rebinding.
 uint32_t (*real_dyld_image_count)(void) = nullptr;
@@ -77,6 +88,15 @@ FILE *(*real_fopen)(const char *, const char *) = nullptr;
 int (*real_open)(const char *, int, ...) = nullptr;
 int (*real_access)(const char *, int) = nullptr;
 int (*real_sysctl)(int *, u_int, void *, size_t *, void *, size_t) = nullptr;
+char *(*real_getenv)(const char *) = nullptr;
+char *(*real_secure_getenv)(const char *) = nullptr;
+mach_msg_return_t (*real_mach_msg)(mach_msg_header_t *, mach_msg_option_t, mach_msg_size_t,
+                                   mach_msg_size_t, mach_port_name_t, mach_msg_timeout_t,
+                                   mach_port_name_t) = nullptr;
+mach_msg_return_t (*real_mach_msg_overwrite)(mach_msg_header_t *, mach_msg_option_t,
+                                             mach_msg_size_t, mach_msg_size_t, mach_port_name_t,
+                                             mach_msg_timeout_t, mach_port_name_t,
+                                             mach_msg_header_t *, mach_msg_size_t) = nullptr;
 
 template <class Fn>
 Fn load_sym(const char *name) {
@@ -126,6 +146,104 @@ void compute_self_range(const struct mach_header *h, intptr_t slide) {
         g_selfStart = lo;
         g_selfEnd = hi;
     }
+    cmd = (const uint8_t *)((const struct mach_header_64 *)h + 1);
+    for (uint32_t i = 0; i < h->ncmds; ++i) {
+        const struct load_command *lc = (const struct load_command *)cmd;
+        if (lc->cmdsize < sizeof(struct load_command)) break;
+        if (lc->cmd == LC_UUID && lc->cmdsize >= sizeof(struct uuid_command)) {
+            memcpy(g_selfUUID, ((const struct uuid_command *)lc)->uuid, 16);
+            g_hasSelfUUID = true;
+            break;
+        }
+        cmd += lc->cmdsize;
+    }
+}
+
+// Remove this dylib from dyld's global image table itself so readers using the
+// raw _dyld_all_image_infos pointer cannot see it (stub-level hooks alone are
+// bypassed by direct table access).
+void sanitize_dyld_infos() {
+    if (t_inStealth) return;
+    struct dyld_all_image_infos *infos = g_allImageInfos;
+    if (!infos || !infos->infoArray) return;
+    ++t_inStealth;
+    uint32_t count = infos->infoArrayCount;
+    struct dyld_image_info *arr = const_cast<struct dyld_image_info *>(infos->infoArray);
+    if (count > 0 && arr) {
+        int32_t found = -1;
+        for (uint32_t i = 0; i < count; ++i) {
+            if ((g_selfStart && (uintptr_t)arr[i].imageLoadAddress == g_selfStart) ||
+                is_our_dylib_path(arr[i].imageFilePath)) {
+                found = (int32_t)i;
+                break;
+            }
+        }
+        if (found >= 0) {
+            uint32_t tail = count - (uint32_t)found - 1;
+            bool shifted = (tail == 0) ||
+                write_pages_trusted((uintptr_t)&arr[found],
+                                    (const uint8_t *)&arr[found + 1],
+                                    (size_t)tail * sizeof(struct dyld_image_info));
+            if (shifted) {
+                uint32_t nc = count - 1;
+                write_pages_trusted((uintptr_t)&infos->infoArrayCount,
+                                    (const uint8_t *)&nc, sizeof(nc));
+                g_infosSanitized = true;
+                g_hiddenIndex = UINT32_MAX; // dyld hooks now pass through the sanitized table
+            }
+        }
+    }
+    uintptr_t uuidCount = infos->uuidArrayCount;
+    struct dyld_uuid_info *uuids = const_cast<struct dyld_uuid_info *>(infos->uuidArray);
+    if (g_hasSelfUUID && uuidCount > 0 && uuids) {
+        for (uintptr_t i = 0; i < uuidCount; ++i) {
+            if ((g_selfStart && (uintptr_t)uuids[i].imageLoadAddress == g_selfStart) ||
+                (g_hasSelfUUID && memcmp(uuids[i].imageUUID, g_selfUUID, 16) == 0)) {
+                uintptr_t tail = uuidCount - i - 1;
+                bool shifted = (tail == 0) ||
+                    write_pages_trusted((uintptr_t)&uuids[i],
+                                        (const uint8_t *)&uuids[i + 1],
+                                        (size_t)tail * sizeof(struct dyld_uuid_info));
+                if (shifted) {
+                    uintptr_t nc = uuidCount - 1;
+                    write_pages_trusted((uintptr_t)&infos->uuidArrayCount,
+                                        (const uint8_t *)&nc, sizeof(nc));
+                }
+                break;
+            }
+        }
+    }
+    --t_inStealth;
+}
+
+// Learn the exact MIG message IDs used by this iOS version instead of assuming
+// hardcoded numbers, then filter raw mach_msg traffic that bypasses vm_* stubs.
+void capture_mig_ids() {
+    if (!real_mach_msg || !real_vm_read || !real_vm_read_overwrite || !real_vm_region_64) return;
+    uintptr_t dummy[2] = { 0, 0 };
+    uintptr_t dest[2] = { 0, 0 };
+    vm_offset_t out = 0;
+    mach_msg_type_number_t cnt = 0;
+    vm_size_t outsize = 0;
+    vm_address_t region = 0;
+    vm_size_t regionSize = 0;
+    struct vm_region_basic_info_64 rinfo;
+    mach_msg_type_number_t infoCnt = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    ++t_inStealth;
+    t_migCapture = 1;
+    real_vm_read(mach_task_self(), (vm_address_t)dummy, sizeof(dummy), &out, &cnt);
+    t_migCapture = 0;
+    if (out && cnt) vm_deallocate(mach_task_self(), out, cnt);
+    t_migCapture = 2;
+    real_vm_read_overwrite(mach_task_self(), (vm_address_t)dummy, sizeof(dummy),
+                           (vm_address_t)dest, &outsize);
+    t_migCapture = 0;
+    t_migCapture = 3;
+    real_vm_region_64(mach_task_self(), &region, &regionSize, VM_REGION_BASIC_INFO_64,
+                      (vm_region_info_t)&rinfo, &infoCnt, &object);
+    t_migCapture = 0;
+    --t_inStealth;
 }
 
 bool write_pages_trusted(uintptr_t dest, const uint8_t *src, size_t len) {
@@ -396,6 +514,145 @@ kern_return_t hook_vm_region_recurse_64(vm_map_read_t task, vm_address_t *addres
     return filter_region_recurse(task, address, size, depth, info, infoCnt, real_vm_region_recurse_64);
 }
 
+// --- Hooks: environment (hide DYLD_INSERT_LIBRARIES entry) -------------------
+
+bool token_is_ours(const char *p, size_t len) {
+    const char *needle = ENCRYPT("FF_Panel_5656_Monite_OB56_NO_API.dylib");
+    size_t nlen = strlen(needle);
+    if (nlen == 0 || len < nlen) return false;
+    for (size_t i = 0; i + nlen <= len; ++i) {
+        if (memcmp(p + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+const char *filtered_env_value(const char *name, const char *value) {
+    if (!value || !name) return value;
+    bool relevant =
+        strcmp(name, ENCRYPT("DYLD_INSERT_LIBRARIES")) == 0 ||
+        strcmp(name, ENCRYPT("DYLD_LIBRARY_PATH")) == 0 ||
+        strcmp(name, ENCRYPT("LD_INSERT_LIBRARIES")) == 0;
+    if (!relevant || !is_our_dylib_path(value)) return value;
+    os_unfair_lock_lock(&g_regLock);
+    size_t outLen = 0;
+    const char *p = value;
+    while (*p) {
+        const char *end = strchr(p, ':');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (!token_is_ours(p, len) && len > 0) {
+            if (outLen + len + 2 < sizeof(g_envBuffer)) {
+                if (outLen) g_envBuffer[outLen++] = ':';
+                memcpy(g_envBuffer + outLen, p, len);
+                outLen += len;
+                g_envBuffer[outLen] = '\0';
+            }
+        }
+        if (!end) break;
+        p = end + 1;
+    }
+    g_envBuffer[outLen] = '\0';
+    os_unfair_lock_unlock(&g_regLock);
+    return g_envBuffer;
+}
+
+char *hook_getenv(const char *name) {
+    if (!real_getenv) return nullptr;
+    return const_cast<char *>(filtered_env_value(name, real_getenv(name)));
+}
+
+char *hook_secure_getenv(const char *name) {
+    if (!real_secure_getenv) return nullptr;
+    return const_cast<char *>(filtered_env_value(name, real_secure_getenv(name)));
+}
+
+// --- Hooks: raw MIG mach_msg (bypass vm_* stubs) -----------------------------
+
+void filter_mig_request(mach_msg_header_t *msg, mach_msg_option_t option) {
+    if (!msg || !(option & MACH_SEND_MSG)) return;
+    mach_msg_id_t id = msg->msgh_id;
+    if (t_migCapture == 1) {
+        g_migVmRead = id;
+        if (sizeof(__Request__vm_read_t) >= offsetof(__Request__vm_read_t, address) + sizeof(vm_address_t))
+            t_reqAddress = ((__Request__vm_read_t *)msg)->address;
+        t_migCapture = 0;
+        return;
+    }
+    if (t_migCapture == 2) {
+        g_migVmReadOverwrite = id;
+        if (sizeof(__Request__vm_read_overwrite_t) >= offsetof(__Request__vm_read_overwrite_t, data) + sizeof(vm_address_t)) {
+            t_reqAddress = ((__Request__vm_read_overwrite_t *)msg)->address;
+            t_reqDest = ((__Request__vm_read_overwrite_t *)msg)->data;
+        }
+        t_migCapture = 0;
+        return;
+    }
+    if (t_migCapture == 3) {
+        g_migVmRegion64 = id;
+        t_migCapture = 0;
+        return;
+    }
+    if (msg->msgh_remote_port != mach_task_self()) return;
+    if (g_migVmRead && id == g_migVmRead &&
+        sizeof(__Request__vm_read_t) >= offsetof(__Request__vm_read_t, address) + sizeof(vm_address_t)) {
+        t_reqAddress = ((__Request__vm_read_t *)msg)->address;
+    } else if (g_migVmReadOverwrite && id == g_migVmReadOverwrite &&
+               sizeof(__Request__vm_read_overwrite_t) >= offsetof(__Request__vm_read_overwrite_t, data) + sizeof(vm_address_t)) {
+        t_reqAddress = ((__Request__vm_read_overwrite_t *)msg)->address;
+        t_reqDest = ((__Request__vm_read_overwrite_t *)msg)->data;
+    }
+}
+
+void filter_mig_reply(mach_msg_header_t *reply) {
+    if (!reply || t_inStealth) return;
+    mach_msg_id_t id = reply->msgh_id;
+    if (g_migVmRead && id == g_migVmRead + 100 &&
+        sizeof(__Reply__vm_read_t) >= offsetof(__Reply__vm_read_t, dataCnt) + sizeof(mach_msg_type_number_t)) {
+        __Reply__vm_read_t *r = (__Reply__vm_read_t *)reply;
+        if (r->data.address && r->dataCnt) {
+            scrub_read((uintptr_t)t_reqAddress, (void *)(uintptr_t)r->data.address, (size_t)r->dataCnt);
+        }
+    } else if (g_migVmReadOverwrite && id == g_migVmReadOverwrite + 100 &&
+               sizeof(__Reply__vm_read_overwrite_t) >= offsetof(__Reply__vm_read_overwrite_t, outsize) + sizeof(vm_size_t)) {
+        __Reply__vm_read_overwrite_t *r = (__Reply__vm_read_overwrite_t *)reply;
+        if (r->RetCode == KERN_SUCCESS && t_reqDest && r->outsize) {
+            scrub_read((uintptr_t)t_reqAddress, (void *)(uintptr_t)t_reqDest, (size_t)r->outsize);
+        }
+    } else if (g_migVmRegion64 && id == g_migVmRegion64 + 100 &&
+               sizeof(__Reply__vm_region_64_t) >= offsetof(__Reply__vm_region_64_t, address) + sizeof(vm_address_t)) {
+        __Reply__vm_region_64_t *r = (__Reply__vm_region_64_t *)reply;
+        if (r->RetCode == KERN_SUCCESS) {
+            uintptr_t hs, he;
+            if (hidden_range_of((uintptr_t)r->address, hs, he)) r->address = (vm_address_t)he;
+        }
+    }
+}
+
+mach_msg_return_t hook_mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
+                                mach_msg_size_t send_size, mach_msg_size_t rcv_size,
+                                mach_port_name_t rcv_name, mach_msg_timeout_t timeout,
+                                mach_port_name_t notify) {
+    if (!real_mach_msg) return (mach_msg_return_t)KERN_FAILURE;
+    filter_mig_request(msg, option);
+    mach_msg_return_t kr = real_mach_msg(msg, option, send_size, rcv_size, rcv_name, timeout, notify);
+    if (kr == MACH_MSG_SUCCESS && (option & MACH_RCV_MSG)) filter_mig_reply(msg);
+    return kr;
+}
+
+mach_msg_return_t hook_mach_msg_overwrite(mach_msg_header_t *msg, mach_msg_option_t option,
+                                          mach_msg_size_t send_size, mach_msg_size_t rcv_size,
+                                          mach_port_name_t rcv_name, mach_msg_timeout_t timeout,
+                                          mach_port_name_t notify, mach_msg_header_t *rcv_msg,
+                                          mach_msg_size_t rcv_limit) {
+    if (!real_mach_msg_overwrite) return (mach_msg_return_t)KERN_FAILURE;
+    filter_mig_request(msg, option);
+    mach_msg_return_t kr = real_mach_msg_overwrite(msg, option, send_size, rcv_size, rcv_name,
+                                                   timeout, notify, rcv_msg, rcv_limit);
+    if (kr == MACH_MSG_SUCCESS && (option & MACH_RCV_MSG)) {
+        filter_mig_reply(rcv_msg ? rcv_msg : msg);
+    }
+    return kr;
+}
+
 // --- Hooks: file / sysctl discovery -----------------------------------------
 
 FILE *hook_fopen(const char *path, const char *mode) {
@@ -489,6 +746,11 @@ extern "C" void OB56StealthInit(void) {
     real_open = load_sym<int (*)(const char *, int, ...)>("open");
     real_access = load_sym<int (*)(const char *, int)>("access");
     real_sysctl = load_sym<int (*)(int *, u_int, void *, size_t *, void *, size_t)>("sysctl");
+    real_getenv = load_sym<char *(*)(const char *)>("getenv");
+    real_secure_getenv = load_sym<char *(*)(const char *)>("secure_getenv");
+    real_mach_msg = load_sym<decltype(real_mach_msg)>("mach_msg");
+    real_mach_msg_overwrite = load_sym<decltype(real_mach_msg_overwrite)>("mach_msg_overwrite");
+    g_allImageInfos = (struct dyld_all_image_infos *)dlsym(RTLD_DEFAULT, "_dyld_all_image_infos");
 
     uint32_t count = real_dyld_image_count ? real_dyld_image_count() : 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -505,7 +767,7 @@ extern "C" void OB56StealthInit(void) {
                          MAP_PRIVATE | MAP_ANON, -1, 0);
     g_sysctlScratch = (scratch == MAP_FAILED) ? nullptr : (uint8_t *)scratch;
 
-    struct rebinding bindings[32];
+    struct rebinding bindings[40];
     size_t nb = 0;
 #define ADD_BIND(sym, hookFn, realPtr) \
     do { if (realPtr) bindings[nb++] = { sym, (void *)&hookFn, nullptr }; } while (0)
@@ -530,8 +792,14 @@ extern "C" void OB56StealthInit(void) {
     ADD_BIND("open", hook_open, real_open);
     ADD_BIND("access", hook_access, real_access);
     ADD_BIND("sysctl", hook_sysctl, real_sysctl);
+    ADD_BIND("getenv", hook_getenv, real_getenv);
+    ADD_BIND("secure_getenv", hook_secure_getenv, real_secure_getenv);
+    ADD_BIND("mach_msg", hook_mach_msg, real_mach_msg);
+    ADD_BIND("mach_msg_overwrite", hook_mach_msg_overwrite, real_mach_msg_overwrite);
 #undef ADD_BIND
     rebind_symbols(bindings, nb);
+    capture_mig_ids();
+    sanitize_dyld_infos();
 }
 
 extern "C" bool OB56StealthRegisterPatch(void *address, size_t length) {
@@ -589,6 +857,7 @@ extern "C" bool OB56StealthApplyPatch(void *address, const void *patch, size_t l
 
 extern "C" int OB56StealthVerify(void) {
     int restored = rebind_symbols_verify();
+    sanitize_dyld_infos();
     os_unfair_lock_lock(&g_regLock);
     for (int i = 0; i < kMaxRegions; ++i) {
         const Region &r = g_regions[i];
