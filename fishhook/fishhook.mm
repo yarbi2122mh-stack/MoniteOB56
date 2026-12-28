@@ -116,7 +116,7 @@ static void fh_rebind_image(const struct mach_header_64 *header, intptr_t slide,
                         symIndex >= symtab->nsyms) {
                         continue;
                     }
-                    const char *name = strtab + nlist[symIndex].n_strx;
+                    const char *name = strtab + nlist[symIndex].n_un.n_strx;
                     if (!name) continue;
                     for (size_t r = 0; r < count; ++r) {
                         if (strcmp(name, rebindings[r].name) != 0) continue;
