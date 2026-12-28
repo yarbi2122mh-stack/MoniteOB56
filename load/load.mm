@@ -8,7 +8,11 @@
 #import "../oxorany_include.h"
 #import "../Obfuscate.h"
 #include "../RequireESP/Runtime.h"
+#include "../RequireESP/StealthHook.h"
 #include "../PanelIdentity.h"
+__attribute__((constructor(101))) static void InstallStealthHooks(void) {
+    OB56StealthInit();
+}
 static const void *kAllowTouchKey=&kAllowTouchKey;
 static Class customViewClass,handlerClass;
 static id __g_handler;

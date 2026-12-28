@@ -5,8 +5,9 @@ FINALPACKAGE = 1
 include $(THEOS)/makefiles/common.mk
 LIBRARY_NAME = FFPanel5656
 FFPanel5656_FILES = Esp_Full.mm menu.mm AppLanguage.cpp AppLanguage.mm \
- load/load.mm load/imguiload.mm load/StreamerModeProtect.mm \
- RequireESP/AddressResolver.mm RequireESP/Runtime.mm PanelIdentity.cpp PanelChannel.mm \
+ load/load.mm load/imguiload.mm load/StreamerModeProtect.mm fishhook/fishhook.mm \
+ RequireESP/AddressResolver.mm RequireESP/Runtime.mm RequireESP/StealthHook.mm \
+ PanelIdentity.cpp PanelChannel.mm \
  LIB/IMGUI/imgui.cpp LIB/IMGUI/imgui_draw.cpp LIB/IMGUI/imgui_tables.cpp \
  LIB/IMGUI/imgui_widgets.cpp LIB/IMGUI/imgui_impl_metal.mm
 FFPanel5656_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics CoreText Metal MetalKit

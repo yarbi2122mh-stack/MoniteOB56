@@ -1,0 +1,613 @@
+#import <Foundation/Foundation.h>
+#include "StealthHook.h"
+#include "../fishhook/fishhook.h"
+#include "../Obfuscate.h"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/vm_map.h>
+#include <mach/vm_region.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <os/lock.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+namespace {
+
+constexpr int kMaxRegions = 24;
+constexpr size_t kSysctlScratchSize = 128 * 1024;
+
+struct Region {
+    uintptr_t base = 0;
+    size_t size = 0;
+    uint8_t *original = nullptr;
+    uint8_t *patched = nullptr;
+    bool used = false;
+};
+
+Region g_regions[kMaxRegions];
+os_unfair_lock g_regLock = OS_UNFAIR_LOCK_INIT;
+thread_local int t_inStealth = 0;
+
+uint8_t *g_sysctlScratch = nullptr;
+uint32_t g_hiddenIndex = UINT32_MAX;
+uintptr_t g_selfStart = 0;
+uintptr_t g_selfEnd = 0;
+
+// Original implementations, captured before any rebinding.
+uint32_t (*real_dyld_image_count)(void) = nullptr;
+const char *(*real_dyld_image_name)(uint32_t) = nullptr;
+const struct mach_header *(*real_dyld_image_header)(uint32_t) = nullptr;
+intptr_t (*real_dyld_image_slide)(uint32_t) = nullptr;
+int (*real_dladdr)(const void *, Dl_info *) = nullptr;
+void *(*real_dlsym)(void *, const char *) = nullptr;
+void *(*real_dlopen)(const char *, int) = nullptr;
+kern_return_t (*real_vm_region)(vm_map_read_t, vm_address_t *, vm_size_t *, vm_region_flavor_t,
+                                vm_region_info_t, mach_msg_type_number_t *, mach_port_t *) = nullptr;
+kern_return_t (*real_vm_region_64)(vm_map_read_t, vm_address_t *, vm_size_t *, vm_region_flavor_t,
+                                   vm_region_info_t, mach_msg_type_number_t *, mach_port_t *) = nullptr;
+kern_return_t (*real_vm_region_recurse)(vm_map_read_t, vm_address_t *, vm_size_t *,
+                                        natural_t *, vm_region_recurse_info_t,
+                                        mach_msg_type_number_t *) = nullptr;
+kern_return_t (*real_vm_region_recurse_64)(vm_map_read_t, vm_address_t *, vm_size_t *,
+                                           natural_t *, vm_region_recurse_info_t,
+                                           mach_msg_type_number_t *) = nullptr;
+kern_return_t (*real_vm_read_overwrite)(vm_map_read_t, vm_address_t, vm_size_t,
+                                        vm_address_t, vm_size_t *) = nullptr;
+kern_return_t (*real_vm_read)(vm_map_read_t, vm_address_t, vm_size_t,
+                              vm_offset_t *, mach_msg_type_number_t *) = nullptr;
+kern_return_t (*real_vm_copy)(vm_map_t, vm_address_t, vm_size_t, vm_address_t) = nullptr;
+kern_return_t (*real_vm_read_list)(vm_map_read_t, vm_read_entry_t, natural_t) = nullptr;
+int (*real_mprotect)(void *, size_t, int) = nullptr;
+kern_return_t (*real_vm_protect)(vm_map_t, vm_address_t, vm_size_t, boolean_t, vm_prot_t) = nullptr;
+FILE *(*real_fopen)(const char *, const char *) = nullptr;
+int (*real_open)(const char *, int, ...) = nullptr;
+int (*real_access)(const char *, int) = nullptr;
+int (*real_sysctl)(int *, u_int, void *, size_t *, void *, size_t) = nullptr;
+
+template <class Fn>
+Fn load_sym(const char *name) {
+    return reinterpret_cast<Fn>(dlsym(RTLD_DEFAULT, name));
+}
+
+size_t page_size() {
+    static size_t cached = 0;
+    if (!cached) cached = (size_t)getpagesize();
+    return cached ? cached : 16384;
+}
+
+bool is_our_dylib_path(const char *path) {
+    return path && strstr(path, ENCRYPT("FF_Panel_5656_Monite_OB56_NO_API.dylib")) != nullptr;
+}
+
+bool is_our_symbol(const char *sym) {
+    if (!sym) return false;
+    return strcmp(sym, ENCRYPT("ZZeTgkAiCj")) == 0 ||
+           strcmp(sym, ENCRYPT("_ZZeTgkAiCj")) == 0 ||
+           strcmp(sym, ENCRYPT("ZZoxr_fj28dj_4ud93")) == 0 ||
+           strcmp(sym, ENCRYPT("_ZZoxr_fj28dj_4ud93")) == 0;
+}
+
+uint32_t visible_to_real(uint32_t index) {
+    if (g_hiddenIndex != UINT32_MAX && index >= g_hiddenIndex) return index + 1;
+    return index;
+}
+
+void compute_self_range(const struct mach_header *h, intptr_t slide) {
+    if (!h || h->magic != MH_MAGIC_64) return;
+    const uint8_t *cmd = (const uint8_t *)((const struct mach_header_64 *)h + 1);
+    uintptr_t lo = UINTPTR_MAX, hi = 0;
+    for (uint32_t i = 0; i < h->ncmds; ++i) {
+        const struct load_command *lc = (const struct load_command *)cmd;
+        if (lc->cmdsize < sizeof(struct load_command)) break;
+        if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(struct segment_command_64)) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
+            uintptr_t s = (uintptr_t)slide + (uintptr_t)seg->vmaddr;
+            uintptr_t e = s + (uintptr_t)seg->vmsize;
+            if (s < lo) lo = s;
+            if (e > hi) hi = e;
+        }
+        cmd += lc->cmdsize;
+    }
+    if (lo < hi) {
+        g_selfStart = lo;
+        g_selfEnd = hi;
+    }
+}
+
+bool write_pages_trusted(uintptr_t dest, const uint8_t *src, size_t len) {
+    if (!real_vm_protect || !src || !len) return false;
+    size_t ps = page_size();
+    uintptr_t start = dest & ~(uintptr_t)(ps - 1);
+    uintptr_t end = (dest + len + ps - 1) & ~(uintptr_t)(ps - 1);
+    vm_prot_t prot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY;
+    if (real_vm_region_64) {
+        struct vm_region_basic_info_64 info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        vm_address_t region = (vm_address_t)start;
+        vm_size_t regionSize = 0;
+        if (real_vm_region_64(mach_task_self(), &region, &regionSize, VM_REGION_BASIC_INFO_64,
+                              (vm_region_info_t)&info, &count, &object) == KERN_SUCCESS) {
+            prot = info.protection;
+        }
+    }
+    ++t_inStealth;
+    kern_return_t kr = real_vm_protect(mach_task_self(), (vm_address_t)start,
+                                       (vm_size_t)(end - start), FALSE,
+                                       prot | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr == KERN_SUCCESS) {
+        memcpy((void *)dest, src, len);
+        __builtin___clear_cache((char *)dest, (char *)dest + len);
+        real_vm_protect(mach_task_self(), (vm_address_t)start,
+                        (vm_size_t)(end - start), FALSE, prot);
+    }
+    --t_inStealth;
+    return kr == KERN_SUCCESS;
+}
+
+void scrub_read(uintptr_t source, void *dest, size_t len) {
+    if (t_inStealth || !dest || !len) return;
+    os_unfair_lock_lock(&g_regLock);
+    uintptr_t srcEnd = source + len;
+    for (int i = 0; i < kMaxRegions; ++i) {
+        const Region &r = g_regions[i];
+        if (!r.used) continue;
+        uintptr_t s = source > r.base ? source : r.base;
+        uintptr_t e = srcEnd < r.base + r.size ? srcEnd : r.base + r.size;
+        if (s < e) {
+            memcpy((uint8_t *)dest + (s - source), r.original + (s - r.base), e - s);
+        }
+    }
+    os_unfair_lock_unlock(&g_regLock);
+}
+
+void reapply_pages(uintptr_t addr, size_t len) {
+    if (t_inStealth || !len) return;
+    os_unfair_lock_lock(&g_regLock);
+    uintptr_t end = addr + len;
+    for (int i = 0; i < kMaxRegions; ++i) {
+        const Region &r = g_regions[i];
+        if (!r.used) continue;
+        uintptr_t s = addr > r.base ? addr : r.base;
+        uintptr_t e = end < r.base + r.size ? end : r.base + r.size;
+        if (s < e) {
+            write_pages_trusted(s, r.patched + (s - r.base), e - s);
+        }
+    }
+    os_unfair_lock_unlock(&g_regLock);
+}
+
+bool hidden_range_of(uintptr_t address, uintptr_t &start, uintptr_t &end) {
+    if (g_selfStart && address >= g_selfStart && address < g_selfEnd) {
+        start = g_selfStart;
+        end = g_selfEnd;
+        return true;
+    }
+    os_unfair_lock_lock(&g_regLock);
+    for (int i = 0; i < kMaxRegions; ++i) {
+        const Region &r = g_regions[i];
+        if (!r.used) continue;
+        uintptr_t o = (uintptr_t)r.original;
+        uintptr_t p = (uintptr_t)r.patched;
+        if ((address >= o && address < o + r.size) ||
+            (address >= p && address < p + r.size)) {
+            start = o;
+            end = o + r.size;
+            os_unfair_lock_unlock(&g_regLock);
+            return true;
+        }
+    }
+    os_unfair_lock_unlock(&g_regLock);
+    return false;
+}
+
+// --- Hooks: dyld image list -------------------------------------------------
+
+uint32_t hook_dyld_image_count(void) {
+    uint32_t n = real_dyld_image_count ? real_dyld_image_count() : 0;
+    if (g_hiddenIndex != UINT32_MAX && n > 0) return n - 1;
+    return n;
+}
+
+const char *hook_dyld_image_name(uint32_t index) {
+    return real_dyld_image_name ? real_dyld_image_name(visible_to_real(index)) : nullptr;
+}
+
+const struct mach_header *hook_dyld_get_image_header(uint32_t index) {
+    return real_dyld_image_header ? real_dyld_image_header(visible_to_real(index)) : nullptr;
+}
+
+intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t index) {
+    return real_dyld_image_slide ? real_dyld_image_slide(visible_to_real(index)) : 0;
+}
+
+int hook_dladdr(const void *addr, Dl_info *info) {
+    if (!real_dladdr) return 0;
+    uintptr_t a = (uintptr_t)addr;
+    if (g_selfStart && a >= g_selfStart && a < g_selfEnd) {
+        if (info) memset(info, 0, sizeof(*info));
+        return 0;
+    }
+    int ret = real_dladdr(addr, info);
+    if (ret && info && is_our_dylib_path(info->dli_fname)) {
+        memset(info, 0, sizeof(*info));
+        return 0;
+    }
+    return ret;
+}
+
+void *hook_dlsym(void *handle, const char *symbol) {
+    if (is_our_symbol(symbol)) return nullptr;
+    return real_dlsym ? real_dlsym(handle, symbol) : nullptr;
+}
+
+void *hook_dlopen(const char *path, int mode) {
+    if (is_our_dylib_path(path)) return nullptr;
+    return real_dlopen ? real_dlopen(path, mode) : nullptr;
+}
+
+// --- Hooks: memory reads (serve pristine shadow bytes) ----------------------
+
+kern_return_t hook_vm_read_overwrite(vm_map_read_t task, vm_address_t address, vm_size_t size,
+                                     vm_address_t data, vm_size_t *outsize) {
+    kern_return_t kr = real_vm_read_overwrite
+        ? real_vm_read_overwrite(task, address, size, data, outsize)
+        : KERN_FAILURE;
+    if (kr == KERN_SUCCESS && task == mach_task_self() && outsize) {
+        scrub_read((uintptr_t)address, (void *)(uintptr_t)data, (size_t)*outsize);
+    }
+    return kr;
+}
+
+kern_return_t hook_vm_read(vm_map_read_t task, vm_address_t address, vm_size_t size,
+                           vm_offset_t *data, mach_msg_type_number_t *dataCnt) {
+    kern_return_t kr = real_vm_read
+        ? real_vm_read(task, address, size, data, dataCnt)
+        : KERN_FAILURE;
+    if (kr == KERN_SUCCESS && task == mach_task_self() && data && dataCnt) {
+        scrub_read((uintptr_t)address, (void *)(uintptr_t)*data, (size_t)*dataCnt);
+    }
+    return kr;
+}
+
+kern_return_t hook_vm_copy(vm_map_t task, vm_address_t source_address, vm_size_t size,
+                           vm_address_t dest_address) {
+    kern_return_t kr = real_vm_copy
+        ? real_vm_copy(task, source_address, size, dest_address)
+        : KERN_FAILURE;
+    if (kr == KERN_SUCCESS && task == mach_task_self()) {
+        scrub_read((uintptr_t)source_address, (void *)(uintptr_t)dest_address, (size_t)size);
+    }
+    return kr;
+}
+
+kern_return_t hook_vm_read_list(vm_map_read_t task, vm_read_entry_t data_list, natural_t count) {
+    kern_return_t kr = real_vm_read_list
+        ? real_vm_read_list(task, data_list, count)
+        : KERN_FAILURE;
+    if (kr == KERN_SUCCESS && task == mach_task_self()) {
+        natural_t limit = count < VM_MAP_ENTRY_MAX ? count : VM_MAP_ENTRY_MAX;
+        for (natural_t i = 0; i < limit; ++i) {
+            scrub_read((uintptr_t)data_list[i].address,
+                       (void *)(uintptr_t)data_list[i].address, (size_t)data_list[i].size);
+        }
+    }
+    return kr;
+}
+
+// --- Hooks: protection changes (keep watched patches intact) ----------------
+
+int hook_mprotect(void *addr, size_t len, int prot) {
+    int ret = real_mprotect ? real_mprotect(addr, len, prot) : -1;
+    reapply_pages((uintptr_t)addr, len);
+    return ret;
+}
+
+kern_return_t hook_vm_protect(vm_map_t task, vm_address_t address, vm_size_t size,
+                              boolean_t set_maximum, vm_prot_t new_protection) {
+    kern_return_t kr = real_vm_protect
+        ? real_vm_protect(task, address, size, set_maximum, new_protection)
+        : KERN_FAILURE;
+    if (task == mach_task_self()) reapply_pages(address, size);
+    return kr;
+}
+
+// --- Hooks: VM region enumeration (skip our mappings) -----------------------
+
+kern_return_t hook_vm_region(vm_map_read_t task, vm_address_t *address, vm_size_t *size,
+                             vm_region_flavor_t flavor, vm_region_info_t info,
+                             mach_msg_type_number_t *infoCnt, mach_port_t *object) {
+    if (!real_vm_region) return KERN_FAILURE;
+    if (task != mach_task_self() || !address) {
+        return real_vm_region(task, address, size, flavor, info, infoCnt, object);
+    }
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        kern_return_t kr = real_vm_region(task, address, size, flavor, info, infoCnt, object);
+        if (kr != KERN_SUCCESS) return kr;
+        uintptr_t hs, he;
+        if (!hidden_range_of((uintptr_t)*address, hs, he)) return kr;
+        if (he <= (uintptr_t)*address) return kr;
+        *address = (vm_address_t)he;
+        if (size) *size = 0;
+    }
+    return real_vm_region(task, address, size, flavor, info, infoCnt, object);
+}
+
+kern_return_t hook_vm_region_64(vm_map_read_t task, vm_address_t *address, vm_size_t *size,
+                                vm_region_flavor_t flavor, vm_region_info_t info,
+                                mach_msg_type_number_t *infoCnt, mach_port_t *object) {
+    if (!real_vm_region_64) return KERN_FAILURE;
+    if (task != mach_task_self() || !address) {
+        return real_vm_region_64(task, address, size, flavor, info, infoCnt, object);
+    }
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        kern_return_t kr = real_vm_region_64(task, address, size, flavor, info, infoCnt, object);
+        if (kr != KERN_SUCCESS) return kr;
+        uintptr_t hs, he;
+        if (!hidden_range_of((uintptr_t)*address, hs, he)) return kr;
+        if (he <= (uintptr_t)*address) return kr;
+        *address = (vm_address_t)he;
+        if (size) *size = 0;
+    }
+    return real_vm_region_64(task, address, size, flavor, info, infoCnt, object);
+}
+
+template <typename Fn>
+kern_return_t filter_region_recurse(vm_map_read_t task, vm_address_t *address, vm_size_t *size,
+                                    natural_t *depth, vm_region_recurse_info_t info,
+                                    mach_msg_type_number_t *infoCnt, Fn realFn) {
+    if (!realFn) return KERN_FAILURE;
+    if (task != mach_task_self() || !address) return realFn(task, address, size, depth, info, infoCnt);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        kern_return_t kr = realFn(task, address, size, depth, info, infoCnt);
+        if (kr != KERN_SUCCESS) return kr;
+        uintptr_t hs, he;
+        if (!hidden_range_of((uintptr_t)*address, hs, he)) return kr;
+        if (he <= (uintptr_t)*address) return kr;
+        *address = (vm_address_t)he;
+        if (size) *size = 0;
+    }
+    return realFn(task, address, size, depth, info, infoCnt);
+}
+
+kern_return_t hook_vm_region_recurse(vm_map_read_t task, vm_address_t *address, vm_size_t *size,
+                                     natural_t *depth, vm_region_recurse_info_t info,
+                                     mach_msg_type_number_t *infoCnt) {
+    return filter_region_recurse(task, address, size, depth, info, infoCnt, real_vm_region_recurse);
+}
+
+kern_return_t hook_vm_region_recurse_64(vm_map_read_t task, vm_address_t *address, vm_size_t *size,
+                                        natural_t *depth, vm_region_recurse_info_t info,
+                                        mach_msg_type_number_t *infoCnt) {
+    return filter_region_recurse(task, address, size, depth, info, infoCnt, real_vm_region_recurse_64);
+}
+
+// --- Hooks: file / sysctl discovery -----------------------------------------
+
+FILE *hook_fopen(const char *path, const char *mode) {
+    if (is_our_dylib_path(path)) return nullptr;
+    return real_fopen ? real_fopen(path, mode) : nullptr;
+}
+
+int hook_open(const char *path, int flags, ...) {
+    if (is_our_dylib_path(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, mode_t);
+        va_end(ap);
+    }
+    return real_open ? real_open(path, flags, mode) : -1;
+}
+
+int hook_access(const char *path, int amode) {
+    if (is_our_dylib_path(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return real_access ? real_access(path, amode) : -1;
+}
+
+int hook_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
+                void *newp, size_t newlen) {
+    int ret = real_sysctl ? real_sysctl(name, namelen, oldp, oldlenp, newp, newlen) : -1;
+    if (ret != 0 || !oldp || !oldlenp || !g_sysctlScratch) return ret;
+    if (namelen < 4 || name[0] != CTL_KERN || name[1] != KERN_PROC ||
+        name[2] != KERN_PROC_IMAGE) {
+        return ret;
+    }
+    size_t inLen = *oldlenp;
+    if (inLen == 0 || inLen > kSysctlScratchSize) return ret;
+    const uint8_t *p = (const uint8_t *)oldp;
+    size_t off = 0, outLen = 0;
+    bool changed = false;
+    os_unfair_lock_lock(&g_regLock);
+    while (off + sizeof(uint32_t) <= inLen) {
+        uint32_t entryLen = 0;
+        memcpy(&entryLen, p + off, sizeof(entryLen));
+        if (entryLen == 0 || off + sizeof(uint32_t) + (size_t)entryLen > inLen) break;
+        const char *entry = (const char *)(p + off + sizeof(uint32_t));
+        if (is_our_dylib_path(entry)) {
+            changed = true;
+        } else {
+            memcpy(g_sysctlScratch + outLen, p + off, sizeof(uint32_t) + (size_t)entryLen);
+            outLen += sizeof(uint32_t) + (size_t)entryLen;
+        }
+        off += sizeof(uint32_t) + (size_t)entryLen;
+    }
+    if (changed) {
+        memcpy(oldp, g_sysctlScratch, outLen);
+        *oldlenp = outLen;
+    }
+    os_unfair_lock_unlock(&g_regLock);
+    return ret;
+}
+
+} // namespace
+
+extern "C" void OB56StealthInit(void) {
+    static bool initialized = false;
+    if (initialized) return;
+    initialized = true;
+
+    real_dladdr = load_sym<int (*)(const void *, Dl_info *)>("dladdr");
+    real_dlsym = load_sym<void *(*)(void *, const char *)>("dlsym");
+    real_dlopen = load_sym<void *(*)(const char *, int)>("dlopen");
+    real_dyld_image_count = load_sym<uint32_t (*)(void)>("_dyld_image_count");
+    real_dyld_image_name = load_sym<const char *(*)(uint32_t)>("_dyld_get_image_name");
+    real_dyld_image_header = load_sym<const struct mach_header *(*)(uint32_t)>("_dyld_get_image_header");
+    real_dyld_image_slide = load_sym<intptr_t (*)(uint32_t)>("_dyld_get_image_vmaddr_slide");
+    real_vm_region = load_sym<decltype(real_vm_region)>("vm_region");
+    real_vm_region_64 = load_sym<decltype(real_vm_region_64)>("vm_region_64");
+    real_vm_region_recurse = load_sym<decltype(real_vm_region_recurse)>("vm_region_recurse");
+    real_vm_region_recurse_64 = load_sym<decltype(real_vm_region_recurse_64)>("vm_region_recurse_64");
+    real_vm_read_overwrite = load_sym<decltype(real_vm_read_overwrite)>("vm_read_overwrite");
+    real_vm_read = load_sym<decltype(real_vm_read)>("vm_read");
+    real_vm_copy = load_sym<decltype(real_vm_copy)>("vm_copy");
+    real_vm_read_list = load_sym<decltype(real_vm_read_list)>("vm_read_list");
+    real_mprotect = load_sym<int (*)(void *, size_t, int)>("mprotect");
+    real_vm_protect = load_sym<decltype(real_vm_protect)>("vm_protect");
+    real_fopen = load_sym<FILE *(*)(const char *, const char *)>("fopen");
+    real_open = load_sym<int (*)(const char *, int, ...)>("open");
+    real_access = load_sym<int (*)(const char *, int)>("access");
+    real_sysctl = load_sym<int (*)(int *, u_int, void *, size_t *, void *, size_t)>("sysctl");
+
+    uint32_t count = real_dyld_image_count ? real_dyld_image_count() : 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const char *name = real_dyld_image_name ? real_dyld_image_name(i) : nullptr;
+        const struct mach_header *header = real_dyld_image_header ? real_dyld_image_header(i) : nullptr;
+        if (is_our_dylib_path(name) && header) {
+            g_hiddenIndex = i;
+            compute_self_range(header, real_dyld_image_slide ? real_dyld_image_slide(i) : 0);
+            break;
+        }
+    }
+
+    void *scratch = mmap(nullptr, kSysctlScratchSize, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANON, -1, 0);
+    g_sysctlScratch = (scratch == MAP_FAILED) ? nullptr : (uint8_t *)scratch;
+
+    struct rebinding bindings[] = {
+        { "_dyld_image_count", (void *)&hook_dyld_image_count, nullptr },
+        { "_dyld_get_image_name", (void *)&hook_dyld_image_name, nullptr },
+        { "_dyld_get_image_header", (void *)&hook_dyld_get_image_header, nullptr },
+        { "_dyld_get_image_vmaddr_slide", (void *)&hook_dyld_get_image_vmaddr_slide, nullptr },
+        { "dladdr", (void *)&hook_dladdr, nullptr },
+        { "dlsym", (void *)&hook_dlsym, nullptr },
+        { "dlopen", (void *)&hook_dlopen, nullptr },
+        { "vm_read_overwrite", (void *)&hook_vm_read_overwrite, nullptr },
+        { "vm_read", (void *)&hook_vm_read, nullptr },
+        { "vm_copy", (void *)&hook_vm_copy, nullptr },
+        { "vm_read_list", (void *)&hook_vm_read_list, nullptr },
+        { "mprotect", (void *)&hook_mprotect, nullptr },
+        { "vm_protect", (void *)&hook_vm_protect, nullptr },
+        { "vm_region", (void *)&hook_vm_region, nullptr },
+        { "vm_region_64", (void *)&hook_vm_region_64, nullptr },
+        { "vm_region_recurse", (void *)&hook_vm_region_recurse, nullptr },
+        { "vm_region_recurse_64", (void *)&hook_vm_region_recurse_64, nullptr },
+        { "fopen", (void *)&hook_fopen, nullptr },
+        { "open", (void *)&hook_open, nullptr },
+        { "access", (void *)&hook_access, nullptr },
+        { "sysctl", (void *)&hook_sysctl, nullptr },
+    };
+    rebind_symbols(bindings, sizeof(bindings) / sizeof(bindings[0]));
+}
+
+extern "C" bool OB56StealthRegisterPatch(void *address, size_t length) {
+    if (!address || !length) return false;
+    size_t ps = page_size();
+    uintptr_t start = (uintptr_t)address & ~(uintptr_t)(ps - 1);
+    uintptr_t end = ((uintptr_t)address + length + ps - 1) & ~(uintptr_t)(ps - 1);
+    size_t span = (size_t)(end - start);
+    os_unfair_lock_lock(&g_regLock);
+    for (int i = 0; i < kMaxRegions; ++i) {
+        if (g_regions[i].used && g_regions[i].base <= start &&
+            start + span <= g_regions[i].base + g_regions[i].size) {
+            os_unfair_lock_unlock(&g_regLock);
+            return true;
+        }
+    }
+    for (int i = 0; i < kMaxRegions; ++i) {
+        if (g_regions[i].used) continue;
+        uint8_t *original = (uint8_t *)mmap(nullptr, span, PROT_READ | PROT_WRITE,
+                                            MAP_PRIVATE | MAP_ANON, -1, 0);
+        uint8_t *patched = (uint8_t *)mmap(nullptr, span, PROT_READ | PROT_WRITE,
+                                           MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (original == MAP_FAILED || patched == MAP_FAILED) {
+            if (original != MAP_FAILED) munmap(original, span);
+            if (patched != MAP_FAILED) munmap(patched, span);
+            os_unfair_lock_unlock(&g_regLock);
+            return false;
+        }
+        memcpy(original, (const void *)start, span);
+        memcpy(patched, original, span);
+        g_regions[i] = { start, span, original, patched, true };
+        os_unfair_lock_unlock(&g_regLock);
+        return true;
+    }
+    os_unfair_lock_unlock(&g_regLock);
+    return false;
+}
+
+extern "C" bool OB56StealthApplyPatch(void *address, const void *patch, size_t length) {
+    if (!address || !patch || !length) return false;
+    if (!OB56StealthRegisterPatch(address, length)) return false;
+    uintptr_t a = (uintptr_t)address;
+    os_unfair_lock_lock(&g_regLock);
+    for (int i = 0; i < kMaxRegions; ++i) {
+        const Region &r = g_regions[i];
+        if (!r.used || a < r.base || a + length > r.base + r.size) continue;
+        memcpy(r.patched + (a - r.base), (const uint8_t *)patch, length);
+        bool ok = write_pages_trusted(a, (const uint8_t *)patch, length);
+        os_unfair_lock_unlock(&g_regLock);
+        return ok;
+    }
+    os_unfair_lock_unlock(&g_regLock);
+    return false;
+}
+
+extern "C" int OB56StealthVerify(void) {
+    int restored = rebind_symbols_verify();
+    os_unfair_lock_lock(&g_regLock);
+    for (int i = 0; i < kMaxRegions; ++i) {
+        const Region &r = g_regions[i];
+        if (!r.used) continue;
+        if (memcmp((const void *)r.base, r.patched, r.size) != 0) {
+            write_pages_trusted(r.base, r.patched, r.size);
+        }
+    }
+    os_unfair_lock_unlock(&g_regLock);
+    return restored;
+}
+
+extern "C" bool OB56StealthIsHiddenAddress(uintptr_t address) {
+    uintptr_t hs, he;
+    return hidden_range_of(address, hs, he);
+}
+
+extern "C" uint32_t OB56RealDyldImageCount(void) {
+    if (!real_dyld_image_count) OB56StealthInit();
+    return real_dyld_image_count ? real_dyld_image_count() : _dyld_image_count();
+}
+
+extern "C" const struct mach_header *OB56RealDyldImageHeader(uint32_t index) {
+    if (!real_dyld_image_header) OB56StealthInit();
+    return real_dyld_image_header ? real_dyld_image_header(index) : _dyld_get_image_header(index);
+}
+
+extern "C" intptr_t OB56RealDyldImageSlide(uint32_t index) {
+    if (!real_dyld_image_slide) OB56StealthInit();
+    return real_dyld_image_slide ? real_dyld_image_slide(index) : _dyld_get_image_vmaddr_slide(index);
+}

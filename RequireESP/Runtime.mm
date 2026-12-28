@@ -5,9 +5,11 @@
 #include "GuestReset.h"
 #include "../load/globals.h"
 #include "../PanelIdentity.h"
+#include "StealthHook.h"
 #include <cstring>
 bool OB56RuntimeReady() { return getRealOffset(Offsets::CurrentMatch)!=0; }
 void OB56TickUtilities() {
+    OB56StealthVerify();
     PanelVerifyIdentity();
     if(!swapweapon || !OB56RuntimeReady()) return;
     auto match=OB56::call<void*>(Offsets::CurrentMatch);

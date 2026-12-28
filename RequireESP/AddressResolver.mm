@@ -1,17 +1,18 @@
 #include "../fishhook/patch.h"
 #include "MetaFreeOffsets.h"
+#include "StealthHook.h"
 #include <mach-o/loader.h>
 #include <mach-o/dyld.h>
 #include <cstring>
 #include <mutex>
-// Read-only address resolution. No legacy instruction patching is built.
+// Read-only address resolution using unfiltered dyld queries. No legacy instruction patching is built.
 namespace {
 struct Image { const mach_header_64* header=nullptr; intptr_t slide=0; };
 std::mutex imageMutex;
 Image target;
 bool findTarget(Image& result) {
-    for(uint32_t i=0;i<_dyld_image_count();++i){
-        const auto* h=reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+    for(uint32_t i=0;i<OB56RealDyldImageCount();++i){
+        const auto* h=reinterpret_cast<const mach_header_64*>(OB56RealDyldImageHeader(i));
         if(!h || h->magic!=MH_MAGIC_64 || h->cputype!=CPU_TYPE_ARM64 || h->sizeofcmds>1048576)continue;
         const uint8_t* cmd=reinterpret_cast<const uint8_t*>(h+1);
         const uint8_t* end=cmd+h->sizeofcmds;
@@ -21,7 +22,7 @@ bool findTarget(Image& result) {
             if(lc->cmdsize<sizeof(load_command) || lc->cmdsize>size_t(end-cmd))break;
             if(lc->cmd==LC_UUID && lc->cmdsize>=sizeof(uuid_command) &&
                !std::memcmp(reinterpret_cast<const uuid_command*>(cmd)->uuid,MetaFree::kTargetUUID,16)){
-                result={h,_dyld_get_image_vmaddr_slide(i)};return true;
+                result={h,OB56RealDyldImageSlide(i)};return true;
             }
             cmd+=lc->cmdsize;
         }
