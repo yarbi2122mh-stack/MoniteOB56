@@ -685,38 +685,59 @@ int hook_access(const char *path, int amode) {
     return real_access ? real_access(path, amode) : -1;
 }
 
+static void scrub_path_bytes(void *buf, size_t len) {
+    if (!buf || !len) return;
+    const char *needle = ENCRYPT("FF_Panel_5656_Monite_OB56_NO_API.dylib");
+    size_t nlen = strlen(needle);
+    if (nlen == 0 || len < nlen) return;
+    uint8_t *p = (uint8_t *)buf;
+    for (size_t i = 0; i + nlen <= len; ++i) {
+        if (memcmp(p + i, needle, nlen) == 0) {
+            memset(p + i, 0, nlen); // keep buffer structure/size stable
+        }
+    }
+}
+
 int hook_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
                 void *newp, size_t newlen) {
     int ret = real_sysctl ? real_sysctl(name, namelen, oldp, oldlenp, newp, newlen) : -1;
-    if (ret != 0 || !oldp || !oldlenp || !g_sysctlScratch) return ret;
-    if (namelen < 4 || name[0] != CTL_KERN || name[1] != KERN_PROC ||
-        name[2] != KERN_PROC_IMAGE) {
+    if (ret != 0 || !oldp || !oldlenp) return ret;
+    if (namelen < 3 || name[0] != CTL_KERN || name[1] != KERN_PROC) return ret;
+    int subtype = name[2];
+    if (subtype == KERN_PROC_IMAGE) {
+        if (!g_sysctlScratch) return ret;
+        size_t inLen = *oldlenp;
+        if (inLen == 0 || inLen > kSysctlScratchSize) return ret;
+        const uint8_t *p = (const uint8_t *)oldp;
+        size_t off = 0, outLen = 0;
+        bool changed = false;
+        os_unfair_lock_lock(&g_regLock);
+        while (off + sizeof(uint32_t) <= inLen) {
+            uint32_t entryLen = 0;
+            memcpy(&entryLen, p + off, sizeof(entryLen));
+            if (entryLen == 0 || off + sizeof(uint32_t) + (size_t)entryLen > inLen) break;
+            const char *entry = (const char *)(p + off + sizeof(uint32_t));
+            if (is_our_dylib_path(entry)) {
+                changed = true;
+            } else {
+                memcpy(g_sysctlScratch + outLen, p + off, sizeof(uint32_t) + (size_t)entryLen);
+                outLen += sizeof(uint32_t) + (size_t)entryLen;
+            }
+            off += sizeof(uint32_t) + (size_t)entryLen;
+        }
+        if (changed) {
+            memcpy(oldp, g_sysctlScratch, outLen);
+            *oldlenp = outLen;
+        }
+        os_unfair_lock_unlock(&g_regLock);
         return ret;
     }
-    size_t inLen = *oldlenp;
-    if (inLen == 0 || inLen > kSysctlScratchSize) return ret;
-    const uint8_t *p = (const uint8_t *)oldp;
-    size_t off = 0, outLen = 0;
-    bool changed = false;
-    os_unfair_lock_lock(&g_regLock);
-    while (off + sizeof(uint32_t) <= inLen) {
-        uint32_t entryLen = 0;
-        memcpy(&entryLen, p + off, sizeof(entryLen));
-        if (entryLen == 0 || off + sizeof(uint32_t) + (size_t)entryLen > inLen) break;
-        const char *entry = (const char *)(p + off + sizeof(uint32_t));
-        if (is_our_dylib_path(entry)) {
-            changed = true;
-        } else {
-            memcpy(g_sysctlScratch + outLen, p + off, sizeof(uint32_t) + (size_t)entryLen);
-            outLen += sizeof(uint32_t) + (size_t)entryLen;
-        }
-        off += sizeof(uint32_t) + (size_t)entryLen;
+    // KERN_PROCARGS / KERN_PROCARGS2 can leak DYLD_INSERT_LIBRARIES in the env block.
+    if (subtype == 38 /*KERN_PROCARGS*/ || subtype == 49 /*KERN_PROCARGS2*/) {
+        os_unfair_lock_lock(&g_regLock);
+        scrub_path_bytes(oldp, *oldlenp);
+        os_unfair_lock_unlock(&g_regLock);
     }
-    if (changed) {
-        memcpy(oldp, g_sysctlScratch, outLen);
-        *oldlenp = outLen;
-    }
-    os_unfair_lock_unlock(&g_regLock);
     return ret;
 }
 
