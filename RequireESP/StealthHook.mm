@@ -19,6 +19,11 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
+// iOS SDK headers omit this KERN_PROC subtype even though XNU defines it (60).
+#ifndef KERN_PROC_IMAGE
+#define KERN_PROC_IMAGE 60
+#endif
+
 namespace {
 
 constexpr int kMaxRegions = 24;
