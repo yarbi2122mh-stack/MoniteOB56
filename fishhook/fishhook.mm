@@ -6,6 +6,7 @@
 #include <mach/mach.h>
 #include <mach/vm_region.h>
 #include <mach/vm_param.h>
+#include <libkern/OSCacheControl.h>
 #include <unistd.h>
 #include <string.h>
 
@@ -49,7 +50,7 @@ static int fh_write_pointer(void **slot, void *value) {
     }
     __typeof__(*slot) old = *slot;
     *slot = value;
-    __builtin___clear_cache((char *)slot, (char *)slot + sizeof(void *));
+    sys_icache_invalidate((void *)slot, sizeof(void *));
     if (prot != (prot | VM_PROT_WRITE | VM_PROT_COPY)) {
         vm_protect(mach_task_self(), page, span, FALSE, prot);
     }

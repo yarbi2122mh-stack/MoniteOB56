@@ -4,6 +4,7 @@
 #include "../Obfuscate.h"
 
 #include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -150,7 +151,7 @@ bool write_pages_trusted(uintptr_t dest, const uint8_t *src, size_t len) {
                                        prot | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr == KERN_SUCCESS) {
         memcpy((void *)dest, src, len);
-        __builtin___clear_cache((char *)dest, (char *)dest + len);
+        sys_icache_invalidate((void *)dest, len);
         real_vm_protect(mach_task_self(), (vm_address_t)start,
                         (vm_size_t)(end - start), FALSE, prot);
     }
