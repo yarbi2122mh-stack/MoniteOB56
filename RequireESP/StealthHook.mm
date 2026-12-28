@@ -159,6 +159,8 @@ void compute_self_range(const struct mach_header *h, intptr_t slide) {
     }
 }
 
+bool write_pages_trusted(uintptr_t dest, const uint8_t *src, size_t len);
+
 // Remove this dylib from dyld's global image table itself so readers using the
 // raw _dyld_all_image_infos pointer cannot see it (stub-level hooks alone are
 // bypassed by direct table access).
@@ -620,7 +622,7 @@ void filter_mig_reply(mach_msg_header_t *reply) {
     } else if (g_migVmRegion64 && id == g_migVmRegion64 + 100 &&
                sizeof(__Reply__vm_region_64_t) >= offsetof(__Reply__vm_region_64_t, address) + sizeof(vm_address_t)) {
         __Reply__vm_region_64_t *r = (__Reply__vm_region_64_t *)reply;
-        if (r->RetCode == KERN_SUCCESS) {
+        if (r->address) {
             uintptr_t hs, he;
             if (hidden_range_of((uintptr_t)r->address, hs, he)) r->address = (vm_address_t)he;
         }
