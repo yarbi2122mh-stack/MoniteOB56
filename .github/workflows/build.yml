@@ -41,9 +41,17 @@ jobs:
           set -uo pipefail
           rm -rf .theos
           make clean || true
-          make THEOS="$HOME/theos" || echo "make non-zero (tolerated: .deb packaging needs dpkg-deb; the dylib is built before packaging)"
+          make THEOS="$HOME/theos" 2>&1 | tee build.log || echo "make non-zero (tolerated: .deb packaging needs dpkg-deb; the dylib is built before packaging)"
           find .theos -name '*.dylib' -exec ls -lh {} \; -exec file {} \; || true
           test -f .theos/obj/FFPanel5656.dylib
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Extract dylib
         run: |

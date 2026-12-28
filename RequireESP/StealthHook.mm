@@ -499,30 +499,33 @@ extern "C" void OB56StealthInit(void) {
                          MAP_PRIVATE | MAP_ANON, -1, 0);
     g_sysctlScratch = (scratch == MAP_FAILED) ? nullptr : (uint8_t *)scratch;
 
-    struct rebinding bindings[] = {
-        { "_dyld_image_count", (void *)&hook_dyld_image_count, nullptr },
-        { "_dyld_get_image_name", (void *)&hook_dyld_image_name, nullptr },
-        { "_dyld_get_image_header", (void *)&hook_dyld_get_image_header, nullptr },
-        { "_dyld_get_image_vmaddr_slide", (void *)&hook_dyld_get_image_vmaddr_slide, nullptr },
-        { "dladdr", (void *)&hook_dladdr, nullptr },
-        { "dlsym", (void *)&hook_dlsym, nullptr },
-        { "dlopen", (void *)&hook_dlopen, nullptr },
-        { "vm_read_overwrite", (void *)&hook_vm_read_overwrite, nullptr },
-        { "vm_read", (void *)&hook_vm_read, nullptr },
-        { "vm_copy", (void *)&hook_vm_copy, nullptr },
-        { "vm_read_list", (void *)&hook_vm_read_list, nullptr },
-        { "mprotect", (void *)&hook_mprotect, nullptr },
-        { "vm_protect", (void *)&hook_vm_protect, nullptr },
-        { "vm_region", (void *)&hook_vm_region, nullptr },
-        { "vm_region_64", (void *)&hook_vm_region_64, nullptr },
-        { "vm_region_recurse", (void *)&hook_vm_region_recurse, nullptr },
-        { "vm_region_recurse_64", (void *)&hook_vm_region_recurse_64, nullptr },
-        { "fopen", (void *)&hook_fopen, nullptr },
-        { "open", (void *)&hook_open, nullptr },
-        { "access", (void *)&hook_access, nullptr },
-        { "sysctl", (void *)&hook_sysctl, nullptr },
-    };
-    rebind_symbols(bindings, sizeof(bindings) / sizeof(bindings[0]));
+    struct rebinding bindings[32];
+    size_t nb = 0;
+#define ADD_BIND(sym, hookFn, realPtr) \
+    do { if (realPtr) bindings[nb++] = { sym, (void *)&hookFn, nullptr }; } while (0)
+    ADD_BIND("_dyld_image_count", hook_dyld_image_count, real_dyld_image_count);
+    ADD_BIND("_dyld_get_image_name", hook_dyld_image_name, real_dyld_image_name);
+    ADD_BIND("_dyld_get_image_header", hook_dyld_get_image_header, real_dyld_image_header);
+    ADD_BIND("_dyld_get_image_vmaddr_slide", hook_dyld_get_image_vmaddr_slide, real_dyld_image_slide);
+    ADD_BIND("dladdr", hook_dladdr, real_dladdr);
+    ADD_BIND("dlsym", hook_dlsym, real_dlsym);
+    ADD_BIND("dlopen", hook_dlopen, real_dlopen);
+    ADD_BIND("vm_read_overwrite", hook_vm_read_overwrite, real_vm_read_overwrite);
+    ADD_BIND("vm_read", hook_vm_read, real_vm_read);
+    ADD_BIND("vm_copy", hook_vm_copy, real_vm_copy);
+    ADD_BIND("vm_read_list", hook_vm_read_list, real_vm_read_list);
+    ADD_BIND("mprotect", hook_mprotect, real_mprotect);
+    ADD_BIND("vm_protect", hook_vm_protect, real_vm_protect);
+    ADD_BIND("vm_region", hook_vm_region, real_vm_region);
+    ADD_BIND("vm_region_64", hook_vm_region_64, real_vm_region_64);
+    ADD_BIND("vm_region_recurse", hook_vm_region_recurse, real_vm_region_recurse);
+    ADD_BIND("vm_region_recurse_64", hook_vm_region_recurse_64, real_vm_region_recurse_64);
+    ADD_BIND("fopen", hook_fopen, real_fopen);
+    ADD_BIND("open", hook_open, real_open);
+    ADD_BIND("access", hook_access, real_access);
+    ADD_BIND("sysctl", hook_sysctl, real_sysctl);
+#undef ADD_BIND
+    rebind_symbols(bindings, nb);
 }
 
 extern "C" bool OB56StealthRegisterPatch(void *address, size_t length) {
